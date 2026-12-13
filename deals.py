@@ -236,6 +236,24 @@ def jev_config(mo):
     # Product lines that are military through and through: hidden whatever Jev says (safety net).
     MILITARY_LINES = {"Cobi": ["Armed Forces"], "Sluban": ["Army"], "Wange": ["Armed Forces"]}
 
+    # Words in the cleaned name that always mean real-world military, whatever Jev says (safety net).
+    # Fiction and antiquity are excluded, as in the militaer question.
+    MILITARY_KEYWORDS = re.compile(
+        r"\b(Panzer\w*|Pzkpfw|Tanks?|Kampf(jet|flugzeug|hubschrauber|helikopter|panzer)\w*|Schützenpanzer|Bomber|Jagdflugzeug"
+        r"|Kriegsschiff|Flugzeugträger|Aircraft Carrier|Zerstörer|Destroyer|Haubitze\w*|Artillerie|Raketenwerfer"
+        r"|Militär\w*|Military|Army|Armee|Wehrmacht|Bundeswehr|World War|Weltkrieg|WW ?II|WW ?2|Soldat\w*)\b",
+        re.IGNORECASE,
+    )
+    MILITARY_KEYWORD_EXCEPTIONS = re.compile(r"\b(Star Wars|Marvel|Ninjago|Mech\w*|Römisch\w*|Roman|Imperium|Space)\b", re.IGNORECASE)
+
+
+    def military_keyword(clean: str) -> bool:
+        return bool(MILITARY_KEYWORDS.search(clean)) and not MILITARY_KEYWORD_EXCEPTIONS.search(clean)
+
+
+    assert military_keyword("Panzer ZTS-99AS") and military_keyword("M850 Tank Grizzly") and military_keyword("Panzerhaubitze 2000")
+    assert not military_keyword("Shell Tankstelle") and not military_keyword("Star Wars TIE Bomber")
+    assert not military_keyword("Römisches Imperium Kriegsschiff") and not military_keyword("Police gepanzertes Polizeifahrzeug")
     assert product_line("Lego ART LOVE 31214 Klemmbausteine", "LEGO") == "ART"
     assert product_line("Lego Creator Expert Bonsai Baum 10281 Klemmbausteine", "LEGO") == "Creator Expert"
     assert product_line("Jekca Bricks Dolphin 01S ST19ML03 Klemmbausteine", "Jekca") is None
@@ -245,9 +263,12 @@ def jev_config(mo):
     assert clean_name("COBI Armed Forces M1A2 Abrams PL 2622 Klemmbausteine", "Cobi", "2622") == "M1A2 Abrams PL"
     assert clean_name("MouldKing 1964 RR Silver Cloud Building Set Klemmbausteine (10006)", "MouldKing", "Set") == "1964 RR Silver Cloud Building Set"
 
-    # Listings at or above this P(military), or in a MILITARY_LINES product line, count as military: hidden by
+    # Listings at or above this P(military), in a MILITARY_LINES product line or with a MILITARY_KEYWORDS match count as military: hidden by
     # default and never fetched from geizhals. In the spot checks harmless sets stayed below 0.31, military ones above 0.9.
     MILITARY_THRESHOLD = 0.5
+    # Jev's militaer answer is ignored for these themes: it doesn't see its own thema answer, so animals named like
+    # military vehicles (Greyhound, Dingo, Buffalo, Rhino, Tiger) come out military. Lines and keywords still apply.
+    NOT_MILITARY_THEMES = ["tiere"]
 
     classify_limit = mo.ui.number(1, 5000, value=50, label="max. listings per run (random sample)")
     classify = mo.ui.run_button(label="classify unclassified listings with Jev")
@@ -256,10 +277,12 @@ def jev_config(mo):
         CATEGORIES,
         MILITARY_LINES,
         MILITARY_THRESHOLD,
+        NOT_MILITARY_THEMES,
         QUESTIONS,
         classify,
         classify_limit,
         clean_name,
+        military_keyword,
         product_line,
     )
 
@@ -268,11 +291,13 @@ def jev_config(mo):
 def jev_categories(
     MILITARY_LINES,
     MILITARY_THRESHOLD,
+    NOT_MILITARY_THEMES,
     QUESTIONS,
     classify,
     classify_limit,
     clean_name,
     con,
+    military_keyword,
     mo,
     product_line,
     root,
@@ -294,8 +319,10 @@ def jev_categories(
     _listings = con.sql("SELECT name, brand, set_number FROM brickmo").fetchall()
     _names = pl.DataFrame([(n, clean_name(n, b, s), _config) for n, b, s in _listings], schema=_key, orient="row")
     _lines = pl.DataFrame(
-        [(n, product_line(n, b), product_line(n, b) in MILITARY_LINES.get(b, [])) for n, b, _ in _listings],
-        schema={"name": pl.String, "product_line": pl.String, "military_line": pl.Boolean}, orient="row",
+        [(n, product_line(n, b), product_line(n, b) in MILITARY_LINES.get(b, []), military_keyword(clean_name(n, b, s)))
+         for n, b, s in _listings],
+        schema={"name": pl.String, "product_line": pl.String, "military_line": pl.Boolean, "military_keyword": pl.Boolean},
+        orient="row",
     )
     _cached = pl.DataFrame(schema=_schema)
     if _cache.exists():  # older answers may lack columns added since
@@ -337,11 +364,12 @@ def jev_categories(
                "and restart the kernel to classify them.")
         ), kind="warn"))
 
-    # every listing; Jev columns are null until classified. militaer: Jev OR a military product line
-    # (null only if Jev hasn't answered and the line says nothing, which the deals filter treats as "hide").
+    # every listing; Jev columns are null until classified. militaer: Jev OR a military product line OR keyword
+    # (null only if Jev hasn't answered and neither line nor keyword says military, which the deals filter treats as "hide").
     categories = (
         _names.join(_cached, on=_key, how="left").drop("config").join(_lines, on="name")
-        .with_columns(militaer=(pl.col("p_militaer") >= MILITARY_THRESHOLD) | pl.col("military_line"))
+        .with_columns(militaer=((pl.col("p_militaer") >= MILITARY_THRESHOLD) & ~pl.col("category").is_in(NOT_MILITARY_THEMES))
+                            | pl.col("military_line") | pl.col("military_keyword"))
     )
     if not _todo:  # only complete results replace what scripts/fetch_geizhals*.py read
         categories.write_parquet(root / "data" / "categories.parquet")
@@ -360,6 +388,7 @@ def uncertain_categories(MILITARY_THRESHOLD, categories, mo, pl):
         "Botanicals, but not blumen": (pl.col("product_line") == "Botanicals") & (pl.col("category") != "blumen"),
         "Seasons and Occasions, but no anlass": (pl.col("product_line") == "Seasons and Occasions") & (pl.col("anlass") == "keiner"),
         "military product line, but Jev says not military": pl.col("military_line") & (pl.col("p_militaer") < MILITARY_THRESHOLD),
+        "military keyword, but Jev says not military": pl.col("military_keyword") & (pl.col("p_militaer") < MILITARY_THRESHOLD),
     }
     line_review = pl.concat([categories.filter(_e).with_columns(check=pl.lit(_k)) for _k, _e in _checks.items()])
     mo.vstack([mo.md("**Low-confidence categories**"), uncertain,
