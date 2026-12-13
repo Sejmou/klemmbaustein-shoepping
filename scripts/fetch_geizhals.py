@@ -4,17 +4,23 @@ geizhals sits behind a bot check, so this drives a real (headless) Chromium via 
 One JSON file per search query in data/geizhals/; existing files are skipped, so the
 script can be interrupted and rerun. Delete data/geizhals/ to refresh prices.
 
-Usage: uv run python scripts/fetch_geizhals.py [limit]
+Queries run cheapest Brickmo product first, so [limit] fetches the N cheapest. --category
+restricts to listings with these Jev categories (data/categories.parquet, see deals.py).
+
+Listings Jev classified as military are always skipped.
+
+Usage: uv run python scripts/fetch_geizhals.py [limit] [--category blumen,gaming]
 """
 
+import argparse
 import asyncio
 import glob
 import json
 import re
-import sys
 import urllib.parse
 from pathlib import Path
 
+import duckdb
 import zendriver as zd
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -60,9 +66,36 @@ async def wait_for_results(tab, query: str) -> None:
     raise RuntimeError(f"no geizhals search page for {query!r}, got title {await tab.evaluate('document.title')!r}")
 
 
-async def main(limit: int | None):
+def categorised(categories: list[str]) -> set[str]:
+    """Names of listings Jev put into one of these categories."""
+    rows = duckdb.execute("SELECT name FROM read_parquet(?) WHERE list_contains(?, category)",
+                          [str(DATA / "categories.parquet"), categories]).fetchall()
+    return {n for (n,) in rows}
+
+
+def military() -> set[str]:
+    """Names of listings classified as military in deals.py (Jev or product line); these are never fetched.
+
+    Empty until deals.py has written data/categories.parquet with a militaer column.
+    """
+    path = DATA / "categories.parquet"
+    if not path.exists():
+        return set()
+    rel = duckdb.read_parquet(str(path))
+    if "militaer" not in rel.columns:
+        return set()
+    return {n for (n,) in rel.filter("militaer").select("name").fetchall()}
+
+
+async def main(limit: int | None, categories: list[str] | None):
     entries = json.loads((DATA / "shoepping_brickmo.json").read_text())
-    queries = sorted({query_for(e) for e in entries})
+    if categories:
+        names = categorised(categories)
+        entries = [e for e in entries if e["name"] in names]
+    skip = military()
+    entries = [e for e in entries if e["name"] not in skip]
+    entries.sort(key=lambda e: e["price"]["value"])
+    queries = list(dict.fromkeys(query_for(e) for e in entries))  # dedupe, keep cheapest-first order
     todo = [q for q in queries if not cache_path(q).exists()][:limit]
     print(f"{len(queries)} unique queries, {len(todo)} to fetch")
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -84,4 +117,8 @@ async def main(limit: int | None):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(int(sys.argv[1]) if len(sys.argv) > 1 else None))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("limit", type=int, nargs="?")
+    ap.add_argument("--category", type=lambda s: s.split(","), help="comma-separated, e.g. blumen,gaming")
+    args = ap.parse_args()
+    asyncio.run(main(args.limit, args.category))

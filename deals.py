@@ -30,7 +30,6 @@ def _(mo):
     `saving_eur` / `saving_pct` > 0 means Brickmo is cheaper than the cheapest matching geizhals listing
     (excluding Brickmo's own single-offer listings; prices without shipping).
     """)
-    return
 
 
 @app.cell
@@ -39,11 +38,11 @@ def _(Path, duckdb):
     con = duckdb.connect()
     con.execute(f"SET file_search_path = '{root}'")
     con.execute((root / "sql" / "deals.sql").read_text())
-    return (con,)
+    return con, root
 
 
 @app.cell
-def _(con, mo):
+def _(con, deals, mo):
     summary = mo.sql(
         f"""
         SELECT count(*) AS products,
@@ -56,11 +55,10 @@ def _(con, mo):
         """,
         engine=con,
     )
-    return
 
 
 @app.cell
-def _(con, mo):
+def _(con, deals, mo):
     by_brand = mo.sql(
         f"""
         SELECT brand,
@@ -78,27 +76,49 @@ def _(con, mo):
 
 
 @app.cell
-def _(by_brand, mo):
-    min_pct = mo.ui.slider(-50, 50, value=0, label="min. saving %")
+def _(CATEGORIES, QUESTIONS, by_brand, mo):
+    min_pct = mo.ui.slider(-50, 50, value=-50, label="min. saving %")
     brand = mo.ui.dropdown(["(all)", *sorted(by_brand["brand"])], value="(all)", label="brand")
-    mo.hstack([min_pct, brand], justify="start")
-    return brand, min_pct
+    category = mo.ui.dropdown(["(all)", *CATEGORIES], value="(all)", label="category")
+    militaer = mo.ui.dropdown(["(all)", "ja", "nein"], value="nein", label="militär")
+    lizenz = mo.ui.dropdown(["(all)", "ja", "nein"], value="(all)", label="lizenz")
+    anlass = mo.ui.dropdown(["(all)", *QUESTIONS["anlass"]["criteria"]], value="(all)", label="anlass")
+    matched_only = mo.ui.checkbox(value=True, label="matched only")
+    mo.hstack([min_pct, brand, category, militaer, lizenz, anlass, matched_only], justify="start", wrap=True)
+    return anlass, brand, category, lizenz, matched_only, militaer, min_pct
 
 
 @app.cell
-def _(brand, con, min_pct, mo):
+def _(
+    anlass,
+    brand,
+    categories,
+    category,
+    con,
+    deals,
+    lizenz,
+    matched_only,
+    militaer,
+    min_pct,
+    mo,
+):
     good = mo.sql(
         f"""
-        SELECT brand, name, brickmo_price, geizhals_price, saving_eur, saving_pct,
+        SELECT image, brand, product_line, category, anlass, militaer, p_militaer, p_lizenz, name, clean_name, brickmo_price, geizhals_price, saving_eur, saving_pct,
                geizhals_offers, geizhals_title, shoepping_url, geizhals_url
-        FROM deals
-        WHERE saving_pct >= {min_pct.value}
+        FROM deals LEFT JOIN categories USING (name)
+        WHERE (saving_pct >= {min_pct.value} OR (NOT {matched_only.value} AND geizhals_price IS NULL))
           AND ('{brand.value}' = '(all)' OR brand = '{brand.value}')
+          AND ('{category.value}' = '(all)' OR category = '{category.value}')
+          AND ('{militaer.value}' = '(all)' OR militaer = ('{militaer.value}' = 'ja'))
+          AND ('{anlass.value}' = '(all)' OR anlass = '{anlass.value}')
+          AND ('{lizenz.value}' = '(all)' OR (p_lizenz >= 0.5) = ('{lizenz.value}' = 'ja'))
         ORDER BY saving_eur DESC
         """,
         engine=con,
+        output=False,
     )
-    return
+    mo.ui.table(good, selection=None, format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
 
 
 @app.cell
@@ -115,11 +135,10 @@ def _(alt, con, mo):
         )
         + alt.Chart(matched).mark_line(color="gray").encode(x="geizhals_price:Q", y="geizhals_price:Q")
     )
-    return
 
 
 @app.cell
-def _(con, mo):
+def _(con, deals, mo):
     not_on_geizhals = mo.sql(
         f"""
         -- searched, but no matching geizhals listing: Brickmo may be the only seller
@@ -130,7 +149,221 @@ def _(con, mo):
         """,
         engine=con,
     )
-    return
+
+
+@app.cell(hide_code=True)
+def jev_config(mo):
+    import re
+
+    # Jev questions, asked together in one request per listing. Changing anything here marks every
+    # listing as unclassified again (the cache is keyed on a hash of QUESTIONS).
+    CATEGORIES = {
+        "auto": "Landfahrzeuge: Autos, Coupés, Rennwagen, Oldtimer, LKW, Baufahrzeuge, Feuerwehr, Motorräder, auch Filmautos, Panzer und Militärfahrzeuge",
+        "flugzeug": "Luftfahrzeuge: Flugzeuge, Kampfjets, Bomber, Hubschrauber, Zeppeline",
+        "boot": "Wasserfahrzeuge: Schiffe, Boote, Kriegsschiffe, U-Boote, Segelschiffe",
+        "eisenbahn": "Züge, Lokomotiven, Waggons, Straßenbahnen und Bahnhöfe",
+        "raumfahrt": "Raketen, Raumstationen, Raumschiffe, auch aus Science-Fiction",
+        "gebäude": "Häuser, Geschäfte, Burgen, Tempel, Wahrzeichen und Statuen (z.B. Freiheitsstatue), Szenen und Spielsets mit Gebäuden",
+        "tiere": "Tiere aller Art, auch Dinosaurier und Tierbüsten",
+        "blumen": "Blumen, Blumensträuße, Pflanzen, Bonsai, Sukkulenten",
+        "gaming": "Videospiele, Spielfiguren und Welten aus Games, Konsolen, Controller",
+        "musik": "Musikinstrumente (auch als Deko-Nachbau), Spieluhren und Musikboxen, Bühnen, Tonstudios, Konzerte",
+        "alltagsgegenstände": "Nachbauten von Alltagsgegenständen (Kamera, Telefon, Schreibmaschine) und nutzbare Gegenstände (Stiftehalter, Spardose, Schmuckkästchen, Fotorahmen, Bentobox)",
+        "deko": "reine Dekoration und Wandkunst: Mosaike, Wandbilder, Nachbildungen von Kunstwerken, Kränze, Ornamente, Buchstaben",
+        "zubehör": "Zubehör statt Modell: Grundplatten, Steine-Sets, Upgrade-Kits, Beleuchtung, Motoren, Gleise, Schlüsselanhänger, Vitrinen",
+        "andere": "alles, was in keine andere Kategorie passt: Figuren, Mechs, Adventskalender und Sonstiges",
+    }
+    QUESTIONS = {
+        "thema": {"type": "choice", "criteria": CATEGORIES, "instructions": (
+            "Was stellt dieses Klemmbaustein-Modell dar? Bei Überschneidungen gilt: Musik, Alltagsgegenstände und Wandbilder/Mosaike "
+            "gehen vor dem Motiv (Katzen-Stiftehalter = alltagsgegenstände, Clownfisch-Spieluhr = musik, Tiger-Mosaik = deko). "
+            "Deko nur, wenn kein anderes Thema passt.")},
+        "militaer": {"type": "noul", "instructions": (
+            "Zeigt dieses Modell reale Kriegstechnik oder reales Militär, z.B. Panzer, Kampfflugzeuge, Kriegsschiffe, U-Boote, "
+            "Militärfahrzeuge, Geschütze oder Soldaten realer Armeen und Kriege (etwa Weltkriege, Bundeswehr)? "
+            "Nicht gemeint: Science-Fiction und Fantasy (z.B. Star Wars, Mechs), Ritter, Antike und Mittelalter, "
+            "Polizei, Feuerwehr und zivile Fahrzeuge.")},
+        "lizenz": {"type": "noul", "instructions": (
+            "Nennt diese Produktbezeichnung ausdrücklich den Namen einer Marke, eines Franchise oder eines Produkts eines Dritten? "
+            "Zum Beispiel eine Automarke (Porsche, Audi), einen Flugzeughersteller (Boeing), einen Film, eine Serie, ein Videospiel, einen Comic oder eine Band. "
+            "Nur Modellkürzel, Abkürzungen oder Beschreibungen ohne ausgeschriebenen Markennamen (z.B. 250 GTO, GT3 Supercar, Sportwagen) zählen nicht, "
+            "ebenso wenig Modellnamen ohne Herstellername (Panamera, Mustang, Zonda) sowie historische Personen, Schiffe und Bauwerke.")},
+        "anlass": {"type": "choice", "instructions": "Ist dieses Modell für einen bestimmten Anlass oder Feiertag gedacht? Tierarten (z.B. Lovebird) zählen nicht als Anlass.", "criteria": {
+            "keiner": "kein bestimmter Anlass",
+            "weihnachten": "Weihnachten und Advent: Weihnachtsdeko, Adventskalender, Weihnachtsmann, Krippe, Lebkuchen, Schneemänner",
+            "ostern": "Ostern: Osterhase, Ostereier, Osterkorb",
+            "halloween": "Halloween: Kürbisse, Geister, Spukhäuser",
+            "valentinstag": "Valentinstag: Herzen, Liebesgrüße",
+            "geburtstag": "Geburtstag: Geburtstagstorte, Geburtstagszahlen",
+            "anderer": "anderer Feiertag oder Anlass, z.B. Mondneujahr, Muttertag",
+        }},
+    }
+
+    # Manufacturer information is stripped before asking Jev, so it can't influence any answer:
+    # brand prefix, set number, the manufacturer's own product lines and per-brand variant codes.
+    PRODUCT_LINES = {
+        "LEGO": ["Speed Champions", "Creator Expert", "Seasons and Occasions", "Heartlake City", "Creator", "Technic", "Ninjago",
+                 "Icons", "Iconic", "Ideas", "DreamZzz", "VIDIYO", "Friends", "Duplo", "BrickHeadz", "Classic", "City",
+                 "Architecture", "Minifigures", "Botanicals", "ART", "Exklusiv Set"],
+        "Cobi": ["Historical Collection", "HC", "Armed Forces", "Action Town", "Cars", "Youngtimer", "Executive Edition", "Easy Planes"],
+        "Sluban": ["Army", "Girls Dream", "Girl´s Dream", "ModelBricks", "Model Bricks", "Power Bricks", "Mini Szene", "City", "Metropolis"],
+        "Wange": ["Armed Forces", "Hui Style"],
+        "MouldKing": ["Architecture"],
+        "MATTEL": ["Brick Shop", "Elite"],
+        "Revell": ["Brick System"],
+        "Jekca": ["Limited"],
+    }
+    _lines_re = {b: re.compile(r"\b(" + "|".join(map(re.escape, ls)) + r")\b", re.IGNORECASE) for b, ls in PRODUCT_LINES.items()}
+    VARIANT_CODES = {"Jekca": re.compile(r"\b\d{2}[A-Z]{0,2}(-[A-Z]\d{2}[A-Z]?)?(?![\w-])")}  # 01S, 02SB, 04-M03, 01-M01B
+
+
+    def clean_name(name: str, brand: str, set_number: str) -> str:
+        s = re.sub(rf"^{re.escape(brand)}(\s+Bricks)?\s+", "", name, flags=re.IGNORECASE)
+        s = re.sub(r"\bKlemmbausteine?\b|\(\d+\)", "", s, flags=re.IGNORECASE)
+        s = s.replace(set_number, "") if set_number != "Set" else s  # "Set": unparsed set number, see fetch_shoepping.py
+        for pattern in (_lines_re.get(brand), VARIANT_CODES.get(brand)):
+            if pattern:
+                s = pattern.sub("", s)
+        return " ".join(s.split())
+
+
+    def product_line(name: str, brand: str) -> str | None:
+        """The manufacturer's own product line named in the listing, as spelled in PRODUCT_LINES."""
+        m = _lines_re[brand].search(name) if brand in _lines_re else None
+        return next(l for l in PRODUCT_LINES[brand] if l.lower() == m.group(1).lower()) if m else None
+
+
+    # Product lines that are military through and through: hidden whatever Jev says (safety net).
+    MILITARY_LINES = {"Cobi": ["Armed Forces"], "Sluban": ["Army"], "Wange": ["Armed Forces"]}
+
+    assert product_line("Lego ART LOVE 31214 Klemmbausteine", "LEGO") == "ART"
+    assert product_line("Lego Creator Expert Bonsai Baum 10281 Klemmbausteine", "LEGO") == "Creator Expert"
+    assert product_line("Jekca Bricks Dolphin 01S ST19ML03 Klemmbausteine", "Jekca") is None
+    assert clean_name("Jekca Bricks Dolphin 01S ST19ML03 Klemmbausteine", "Jekca", "ST19ML03") == "Dolphin"
+    assert clean_name("Lego Creator Porsche 911 10295 Klemmbausteine", "LEGO", "10295") == "Porsche 911"
+    assert clean_name("Lego ART LOVE 31214 Klemmbausteine", "LEGO", "31214") == "LOVE"
+    assert clean_name("COBI Armed Forces M1A2 Abrams PL 2622 Klemmbausteine", "Cobi", "2622") == "M1A2 Abrams PL"
+    assert clean_name("MouldKing 1964 RR Silver Cloud Building Set Klemmbausteine (10006)", "MouldKing", "Set") == "1964 RR Silver Cloud Building Set"
+
+    # Listings at or above this P(military), or in a MILITARY_LINES product line, count as military: hidden by
+    # default and never fetched from geizhals. In the spot checks harmless sets stayed below 0.31, military ones above 0.9.
+    MILITARY_THRESHOLD = 0.5
+
+    classify_limit = mo.ui.number(1, 5000, value=50, label="max. listings per run (random sample)")
+    classify = mo.ui.run_button(label="classify unclassified listings with Jev")
+    mo.hstack([classify_limit, classify], justify="start")
+    return (
+        CATEGORIES,
+        MILITARY_LINES,
+        MILITARY_THRESHOLD,
+        QUESTIONS,
+        classify,
+        classify_limit,
+        clean_name,
+        product_line,
+    )
+
+
+@app.cell(hide_code=True)
+def jev_categories(
+    MILITARY_LINES,
+    MILITARY_THRESHOLD,
+    QUESTIONS,
+    classify,
+    classify_limit,
+    clean_name,
+    con,
+    mo,
+    product_line,
+    root,
+):
+    import os
+    import json
+    import hashlib
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+    import polars as pl
+
+    _cache = root / "data" / "jev.parquet"  # every answer ever fetched, keyed on (name, clean_name, config)
+    _config = hashlib.sha1(json.dumps(QUESTIONS, sort_keys=True).encode()).hexdigest()[:12]
+    _key = ["name", "clean_name", "config"]
+    _schema = {"name": pl.String, "clean_name": pl.String, "config": pl.String,
+               "category": pl.String, "confidence": pl.Float64, "p_militaer": pl.Float64, "p_lizenz": pl.Float64,
+               "anlass": pl.String}
+
+    _listings = con.sql("SELECT name, brand, set_number FROM brickmo").fetchall()
+    _names = pl.DataFrame([(n, clean_name(n, b, s), _config) for n, b, s in _listings], schema=_key, orient="row")
+    _lines = pl.DataFrame(
+        [(n, product_line(n, b), product_line(n, b) in MILITARY_LINES.get(b, [])) for n, b, _ in _listings],
+        schema={"name": pl.String, "product_line": pl.String, "military_line": pl.Boolean}, orient="row",
+    )
+    _cached = pl.DataFrame(schema=_schema)
+    if _cache.exists():  # older answers may lack columns added since
+        _cached = pl.concat([_cached, pl.read_parquet(_cache)], how="diagonal_relaxed")
+    _todo = _names.join(_cached, on=_key, how="anti").sample(fraction=1, shuffle=True, seed=0).rows()
+    _apikey = os.environ.get("OPENROUTER_API_KEY")
+
+
+    def _ask(row):
+        name, clean, config = row
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/alpha/decisions",
+            data=json.dumps({"model": "typesafe/jev-1.14", "state": clean, "questions": QUESTIONS}).encode(),
+            headers={"Authorization": f"Bearer {_apikey}", "Content-Type": "application/json"},
+        )
+        try:
+            a = json.load(urllib.request.urlopen(req, timeout=60))["answers"]
+            if a["thema"]["type"] == a["anlass"]["type"] == "choice" and a["militaer"]["type"] == a["lizenz"]["type"] == "noul":
+                return (name, clean, config, a["thema"]["choice"], a["thema"]["confidence"], a["militaer"]["noul"],
+                        a["lizenz"]["noul"], a["anlass"]["choice"])
+        except Exception:
+            pass  # refusals and failed requests aren't cached, so they are retried next time
+        return None
+
+
+    _notes = []
+    if classify.value and _todo and _apikey:
+        with ThreadPoolExecutor(16) as _ex:
+            _batch = _todo[: classify_limit.value]
+            _rows = [r for r in mo.status.progress_bar(_ex.map(_ask, _batch), total=len(_batch), title="Jev") if r]
+        _cached = pl.concat([_cached, pl.DataFrame(_rows, schema=_schema, orient="row")])
+        _cached.write_parquet(_cache)
+        _todo = _names.join(_cached, on=_key, how="anti").rows()
+    if _todo:
+        _notes.append(mo.callout(mo.md(
+            f"**{len(_todo)} of {len(_names)} listings** have no Jev answer for the current questions and name cleaning. "
+            + ("Press *classify* above (about 900 input tokens each, $0.042 per million: ~11 ct for all)." if _apikey else
+               "Set `OPENROUTER_API_KEY` in `.env` (loaded via `[tool.marimo.runtime] dotenv` in `pyproject.toml`) "
+               "and restart the kernel to classify them.")
+        ), kind="warn"))
+
+    # every listing; Jev columns are null until classified. militaer: Jev OR a military product line
+    # (null only if Jev hasn't answered and the line says nothing, which the deals filter treats as "hide").
+    categories = (
+        _names.join(_cached, on=_key, how="left").drop("config").join(_lines, on="name")
+        .with_columns(militaer=(pl.col("p_militaer") >= MILITARY_THRESHOLD) | pl.col("military_line"))
+    )
+    if not _todo:  # only complete results replace what scripts/fetch_geizhals*.py read
+        categories.write_parquet(root / "data" / "categories.parquet")
+    mo.vstack([*_notes, categories.group_by("category").len().sort("len", descending=True),  # null: unclassified
+               categories.sort("category", "name")])
+    return categories, pl
+
+
+@app.cell(hide_code=True)
+def uncertain_categories(MILITARY_THRESHOLD, categories, mo, pl):
+    uncertain = categories.filter(pl.col("confidence") < 0.7).sort("confidence")
+
+    # where the manufacturer's product line contradicts Jev, which never sees it: check by hand
+    _checks = {
+        "ART set, but not deko": (pl.col("product_line") == "ART") & (pl.col("category") != "deko"),
+        "Botanicals, but not blumen": (pl.col("product_line") == "Botanicals") & (pl.col("category") != "blumen"),
+        "Seasons and Occasions, but no anlass": (pl.col("product_line") == "Seasons and Occasions") & (pl.col("anlass") == "keiner"),
+        "military product line, but Jev says not military": pl.col("military_line") & (pl.col("p_militaer") < MILITARY_THRESHOLD),
+    }
+    line_review = pl.concat([categories.filter(_e).with_columns(check=pl.lit(_k)) for _k, _e in _checks.items()])
+    mo.vstack([mo.md("**Low-confidence categories**"), uncertain,
+               mo.md("**Product line contradicts Jev**"), line_review.select("check", "name", "category", "anlass", "p_militaer")])
 
 
 if __name__ == "__main__":
