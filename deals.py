@@ -221,7 +221,7 @@ def jev_categories(
         categories.write_parquet(root / "data" / "categories.parquet")
     mo.vstack([*_notes, categories.group_by("category").len().sort("len", descending=True),  # null: unclassified
                categories.sort("category", "name")])
-    return categories, pl
+    return categories, json, pl
 
 
 @app.cell(hide_code=True)
@@ -304,7 +304,9 @@ def _(mo):
     shipping costs are never included. With shipping, Brickmo's own geizhals offers are left out; without,
     a catalogue page can still show Brickmo's offer as the cheapest, and then the saving is 0.
 
-    Select rows in the deals table to add up their savings below it.
+    Select rows in the deals table and add them to the **shopping list** below it, which keeps them
+    across filter changes and restarts (`data/shopping_list.json`) and adds up the savings. The columns `name` (the full shöpping name;
+    `clean_name` is shorter), `category` and `anlass` are hidden; show them again from the table's column panel.
     """)
 
 
@@ -348,21 +350,32 @@ def _(con, deals, mo):
 def _(CATEGORIES, QUESTIONS, by_brand, mo):
     compare = mo.ui.dropdown(["inkl. Versand", "ohne Versand"], value="inkl. Versand", label="geizhals price")
     min_pct = mo.ui.slider(-50, 50, step=5, value=0, label="min. saving %", show_value=True)
+    price_min = mo.ui.number(start=0, step=5, label="Brickmo price from €")
+    price_max = mo.ui.number(step=5, label="to € (empty: no limit)")
     brand = mo.ui.dropdown(["(all)", *sorted(by_brand["brand"])], value="(all)", label="brand")
-    category = mo.ui.dropdown(["(all)", *CATEGORIES], value="(all)", label="category")
+    show_categories = mo.ui.multiselect(list(CATEGORIES), value=list(CATEGORIES), label="categories")
     militaer = mo.ui.dropdown(["(all)", "ja", "nein"], value="nein", label="militär")
     lizenz = mo.ui.dropdown(["(all)", "ja", "nein"], value="(all)", label="lizenz")
-    anlass = mo.ui.dropdown(["(all)", *QUESTIONS["anlass"]["criteria"]], value="(all)", label="anlass")
-    mo.hstack([compare, min_pct, brand, category, militaer, lizenz, anlass], justify="start", wrap=True)
-    return anlass, brand, category, compare, lizenz, militaer, min_pct
+    show_anlass = mo.ui.multiselect(list(QUESTIONS["anlass"]["criteria"]), value=list(QUESTIONS["anlass"]["criteria"]),
+                                    label="occasions (anlass)")
+    mo.hstack([compare, min_pct, price_min, price_max, brand, militaer, lizenz, show_categories, show_anlass], justify="start", wrap=True)
+    return (
+        brand,
+        compare,
+        lizenz,
+        militaer,
+        min_pct,
+        price_max,
+        price_min,
+        show_anlass,
+        show_categories,
+    )
 
 
 @app.cell
 def _(
-    anlass,
     brand,
     categories,
-    category,
     compare,
     con,
     deals_shipping,
@@ -370,49 +383,117 @@ def _(
     militaer,
     min_pct,
     mo,
+    price_max,
+    price_min,
+    show_anlass,
+    show_categories,
 ):
     # price and saving columns of the chosen comparison: with shipping (sql/shipping.sql) or without
     _p, _s, _pct = (("geizhals_price_incl_shipping", "saving_incl_shipping_eur", "saving_incl_shipping_pct")
                     if compare.value == "inkl. Versand" else ("geizhals_price", "saving_eur", "saving_pct"))
     good = mo.sql(
         f"""
-        SELECT image, brand, product_line, category, anlass, militaer, p_militaer, p_lizenz, name, clean_name, brickmo_price,
+        SELECT code, image, brand, product_line, category, anlass, militaer, p_militaer, p_lizenz, name, clean_name, brickmo_price,
                {_p} AS geizhals, {_s} AS saving, {_pct} AS saving_pct, geizhals_merchant, geizhals_price, geizhals_offers,
                geizhals_title, shoepping_url, geizhals_url
         FROM deals_shipping LEFT JOIN categories USING (name)
         WHERE {_pct} >= {min_pct.value}  -- sets without a price for this comparison drop out
+          AND brickmo_price >= {price_min.value or 0}
+          AND ({price_max.value is None} OR brickmo_price <= {price_max.value or 0})
           AND ('{brand.value}' = '(all)' OR brand = '{brand.value}')
-          AND ('{category.value}' = '(all)' OR category = '{category.value}')
+          -- unclassified sets (NULL) aren't filtered here; the militär filter hides them by default
+          AND (category IS NULL OR list_contains({list(show_categories.value)}, category))
           AND ('{militaer.value}' = '(all)' OR militaer = ('{militaer.value}' = 'ja'))
-          AND ('{anlass.value}' = '(all)' OR anlass = '{anlass.value}')
+          AND (anlass IS NULL OR list_contains({list(show_anlass.value)}, anlass))
           AND ('{lizenz.value}' = '(all)' OR (p_lizenz >= 0.5) = ('{lizenz.value}' = 'ja'))
-        ORDER BY saving DESC NULLS LAST
+        ORDER BY saving_pct DESC NULLS LAST, saving DESC
         """,
         engine=con,
         output=False,
     )
-    deals_table = mo.ui.table(good, selection="multi", format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
+    # hidden by default (clean_name is shorter, the filters above cover category and anlass);
+    # show them again from the column panel of the table
+    deals_table = mo.ui.table(good, selection="multi", hidden_columns=["code", "name", "category", "anlass"], format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
     deals_table
     return (deals_table,)
 
 
 @app.cell(hide_code=True)
-def selected_deals(compare, deals_table, mo):
-    # the deals selected in the table above, with the total saving (comparison as chosen in the filters)
-    _sel = deals_table.value
-    _brickmo, _geizhals, _saving = (_sel[c].sum() for c in ("brickmo_price", "geizhals", "saving"))
+def shopping_list_state(json, mo, root):
+    # the shopping list: product codes, kept in data/shopping_list.json across filter changes and restarts
+    shopping_list_path = root / "data" / "shopping_list.json"
+    get_shopping_list, _set = mo.state(json.loads(shopping_list_path.read_text()) if shopping_list_path.exists() else [])
+
+
+    def set_shopping_list(codes):
+        codes = sorted(set(codes))
+        if shopping_list_path.exists():  # keep the previous version, to restore by hand after a mistake
+            shopping_list_path.replace(shopping_list_path.with_suffix(".json.bak"))
+        shopping_list_path.write_text(json.dumps(codes))
+        _set(codes)
+
+    return get_shopping_list, set_shopping_list
+
+
+@app.cell(hide_code=True)
+def add_to_shopping_list(
+    deals_table,
+    get_shopping_list,
+    mo,
+    set_shopping_list,
+):
+    _codes = deals_table.value["code"].to_list()
+    add_button = mo.ui.button(label=f"add {len(_codes)} selected to shopping list", disabled=not _codes,
+                              on_click=lambda _: set_shopping_list(get_shopping_list() + _codes))
+    add_button
+
+
+@app.cell(hide_code=True)
+def shopping_list(compare, con, get_shopping_list, mo):
+    # the shopping list with totals; prices follow the comparison chosen in the filters
+    _p, _s, _pct = (("geizhals_price_incl_shipping", "saving_incl_shipping_eur", "saving_incl_shipping_pct")
+                    if compare.value == "inkl. Versand" else ("geizhals_price", "saving_eur", "saving_pct"))
+    shopping = con.sql(f"""
+        SELECT code, image, name, shoepping_url, brickmo_price, geizhals_url, {_p} AS geizhals, geizhals_merchant,
+               {_s} AS saving, {_pct} AS saving_pct
+        FROM deals_shipping WHERE list_contains({get_shopping_list()}::VARCHAR[], code) ORDER BY name""").pl()
+    _brickmo, _geizhals, _saving = (shopping[c].sum() for c in ("brickmo_price", "geizhals", "saving"))
+    def _link(url):
+        """The full URL as a real link: click or middle-click opens it in a new tab."""
+        return mo.Html(f'<a href="{url}" target="_blank" rel="noopener">{url}</a>') if url else ""
+
+
+    shopping_table = mo.ui.table(
+        shopping, selection="multi", page_size=50, hidden_columns=["code"],
+        format_mapping={"image": lambda url: mo.image(url, width=64) if url else "",
+                        "shoepping_url": _link, "geizhals_url": _link})
     mo.vstack([
+        mo.md("### Shopping list"),
         mo.hstack([
-            mo.stat(len(_sel), label="selected sets"),
+            mo.stat(len(shopping), label="sets"),
             mo.stat(f"{_brickmo:.2f} €", label="Brickmo total"),
             mo.stat(f"{_geizhals:.2f} €", label=f"geizhals total ({compare.value})"),
             mo.stat(f"{_saving:.2f} €", label="saving",
                     caption=f"{_saving / _geizhals * 100:.1f} % of the geizhals total" if _geizhals else None),
         ], justify="start"),
-        mo.ui.table(_sel.select("image", "name", "brickmo_price", "geizhals", "saving", "saving_pct", "geizhals_merchant",
-                                "shoepping_url", "geizhals_url"),
-                    selection=None, format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""}),
-    ]) if len(_sel) else mo.md("*Select deals in the table above to compare them here.*")
+        shopping_table,
+    ]) if len(shopping) else mo.md("### Shopping list\n\n*Empty. Select deals in the table above and press the add button.*")
+    return shopping, shopping_table
+
+
+@app.cell(hide_code=True)
+def shopping_list_remove(
+    get_shopping_list,
+    mo,
+    set_shopping_list,
+    shopping,
+    shopping_table,
+):
+    _codes = shopping_table.value["code"].to_list() if len(shopping) else []
+    remove_button = mo.ui.button(label=f"remove {len(_codes)} selected", disabled=not _codes,
+                                 on_click=lambda _: set_shopping_list([c for c in get_shopping_list() if c not in _codes]))
+    clear_button = mo.ui.button(label="clear list", disabled=not len(shopping), on_click=lambda _: set_shopping_list([]))
+    mo.hstack([remove_button, clear_button], justify="start")
 
 
 @app.cell(hide_code=True)

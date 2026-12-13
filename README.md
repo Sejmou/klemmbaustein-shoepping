@@ -88,12 +88,13 @@ is `deals` plus `geizhals_price_incl_shipping`, `geizhals_merchant`, `saving_inc
 listings (next section) and shows a `listings` table of every shöpping listing with thumbnail, price and
 Jev's answers (no geizhals data needed; military and unclassified listings hidden by default). For the
 comparison it shows a summary, results per brand, a deals table with thumbnails and filters (geizhals
-price with or without shipping, saving, brand, category, military, licence, occasion; only sets with a
-price for the chosen comparison; rows can be selected and are listed below it with their total saving),
-a price scatter plot, the products geizhals doesn't list and, collapsed, the matches dropped as parts or
-add-ons and the kept matches below 50 % of Brickmo's price. Its sections, in order: classification,
-listings, classification review (collapsed), deals. It reads whatever is in `data/` at load time, so it
-also works while a fetch is still running.
+price with or without shipping, saving, Brickmo price range, brand, military, licence, categories and
+occasions to show; only sets with a price for the chosen comparison; selected rows can be added to a
+shopping list with links to both shops and the total saving, kept in `data/shopping_list.json`, the
+version before the last change in `shopping_list.json.bak`), a price scatter plot, the products geizhals
+doesn't list and, collapsed, the matches dropped as parts or add-ons and the kept matches below 50 % of
+Brickmo's price. Its sections, in order: classification, listings, classification review (collapsed),
+deals. It reads whatever is in `data/` at load time, so it also works while a fetch is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
 checks the matching rules and the sanity checks.
