@@ -2,18 +2,29 @@
 
 Looks for good deals among the ~2,860 Klemmbaustein (brick toy) sets that the Brickmo store sells on
 [shöpping.at](https://www.shoepping.at/haendler/Brickmo), by comparing its prices with the cheapest
-offer on [geizhals.at](https://geizhals.at).
+offer on [geizhals.at](https://geizhals.at). Every listing is also classified by theme, military,
+licence and occasion with an AI decision model, so the comparison can be narrowed to sets worth buying.
 
 ## Usage
 
 ```
 uv run python scripts/fetch_shoepping.py   # 1. Brickmo catalogue and prices  -> data/shoepping_brickmo.json
-uv run python scripts/fetch_geizhals.py    # 2. one geizhals search per set   -> data/geizhals/*.json
-uv run marimo edit deals.py                # 3. explore the comparison
+uv run marimo edit deals.py                # 2. classify listings with Jev (button in the jev_config cell)
+                                           #    -> data/jev.parquet, data/categories.parquet
+uv run python scripts/fetch_geizhals.py --category musik,blumen,deko
+                                           # 3. geizhals search + offers incl. shipping per set
+                                           #    -> data/geizhals/*.json, data/geizhals_shipping/*.json
+uv run marimo edit deals.py                # 4. explore the comparison
 uv run python sql/test_deals.py            # fixture test for the matching SQL
 ```
 
-All scripts are deterministic and can be rerun. `data/` is not committed.
+Classification needs an [OpenRouter](https://openrouter.ai) API key in `.env` as
+`OPENROUTER_API_KEY=...`. `pyproject.toml` tells marimo to load `.env` (`[tool.marimo.runtime] dotenv`);
+the kernel has to be restarted after the file changes. Without a key the notebook still works and
+shows an explanation instead of classifying.
+
+All scripts are deterministic, cache what they fetch and can be interrupted and rerun. `data/` and
+`.env` are not committed.
 
 ## How it works
 
@@ -21,20 +32,32 @@ All scripts are deterministic and can be rerun. `data/` is not committed.
 (`api.shoepping.at/v1/search`, filtered to the merchant Brickmo, 200 products per page, sorted by
 name). It adds two derived fields to every product: `brand` (the shop's brand, or the first word of
 the name when the brand is empty) and `set_number` (the last word of the name, ignoring the
-"Klemmbausteine" suffix and anything in parentheses).
+"Klemmbausteine" suffix and anything in parentheses). Each product also has a `mainImage` (300×300
+thumbnail, shown in the notebook) and a free-text `description` that is not used yet.
 
 **`scripts/fetch_geizhals.py`** searches geizhals for `"<brand> <set_number>"` and saves the result
 cards of the search page (title, URL, MPN, lowest price, offer count) as one JSON file per query.
-geizhals has no public JSON API and blocks plain HTTP requests, so the script drives a headless
-Chromium through [zendriver](https://github.com/cdpdriver/zendriver). It uses the Playwright Chromium
-in `~/.cache/ms-playwright` when present, otherwise whatever Chrome zendriver finds.
+Right after each search it opens the catalogue page of every match (see `matches` below) with
+"inkl. Versand" and caches its offers including shipping, so shipping prices arrive while the run is
+still going. geizhals has no public JSON API and blocks plain HTTP requests, so the script drives a
+headless Chromium through [zendriver](https://github.com/cdpdriver/zendriver). It uses the Playwright
+Chromium in `~/.cache/ms-playwright` when present, otherwise whatever Chrome zendriver finds.
 
-- Cloudflare shows a "Just a moment..." page every few searches. The script only accepts a page whose
-  title is exactly `"<query> Geizhals Österreich"`, reloads up to 3 times when a challenge hangs, and
-  otherwise stops with an error, so a bot-check page is never cached as "no results".
-- Existing files are skipped, so an interrupted run continues where it stopped. Delete
-  `data/geizhals/` (or single files) to fetch prices again.
-- A full run takes about 1.5–2 hours (about 2 s per search including the Cloudflare waits).
+- `--category a,b,c` restricts the run to listings with these Jev themes, processed in the order
+  given; within a theme the cheapest Brickmo product comes first, so `[limit]` handles the N cheapest.
+  Listings classified as military are always skipped (needs `data/categories.parquet`).
+- It prints one line per set, e.g. `12/163 deko LEGO 40825 (search + 1 offer page(s))`.
+- Cloudflare shows a "Just a moment..." page every few pages. The script only accepts a page with the
+  expected title, reloads up to 3 times when a challenge hangs, and otherwise stops with an error, so
+  a bot-check page is never cached as "no results". Just rerun it a bit later.
+- Existing files are skipped, so an interrupted run continues where it stopped; sets whose search is
+  cached but whose offers are missing are picked up too. Delete `data/geizhals/` and
+  `data/geizhals_shipping/` (or single files) to fetch prices again.
+- Expect about 1.5–3 s per page (search or offer page) including the Cloudflare waits.
+
+**`scripts/fetch_geizhals_shipping.py`** fetches missing offer pages for all matches without searching.
+`fetch_geizhals.py` already does this per set, so this is only for filling gaps, e.g. after the
+matching rules changed. It shares the page logic (`fetch_offers`).
 
 **`sql/deals.sql`** defines DuckDB views directly over the JSON files (paths relative to the repo
 root):
@@ -54,20 +77,124 @@ The file ends with sanity checks using DuckDB's `error()`: loading fails on dupl
 products without price, brand or set number, geizhals prices that can't be parsed, or a `deals` view
 that doesn't have exactly one row per product.
 
-**`deals.py`** is a marimo notebook that loads `sql/deals.sql` and shows a summary, results per brand,
-a filterable table of deals, a price scatter plot and the products geizhals doesn't list. It reads
-whatever is in `data/` at load time, so it also works while the geizhals fetch is still running.
+**`sql/shipping.sql`** (load after `deals.sql`) adds `geizhals_shipping`, the cheapest offer including
+shipping per catalogue page, ignoring Brickmo's and shöpping's own offers, and `deals_shipping`, which
+is `deals` plus `geizhals_price_incl_shipping`, `geizhals_merchant` and `saving_incl_shipping_eur`.
+
+**`deals.py`** is a marimo notebook that loads `sql/deals.sql`, classifies the listings (next
+section) and shows a summary, results per brand, a deals table with thumbnails and filters (saving,
+brand, category, military, licence, occasion, matched only), a price scatter plot and the products
+geizhals doesn't list. It reads whatever is in `data/` at load time, so it also works while a fetch
+is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
 checks the matching rules and the sanity checks.
+
+## Classification with Jev
+
+[Jev](https://openrouter.ai/typesafe/jev-1.14) is TypeSafe's "decision model": it gets a text
+(`state`) and typed questions and returns typed answers with probabilities, no prose. The notebook
+calls it through OpenRouter's decisions endpoint (`POST https://openrouter.ai/api/alpha/decisions`,
+model `typesafe/jev-1.14`). That endpoint is not OpenAI-compatible. Question types are `choice`,
+`noul` (yes/no; the answer is P(yes) in the field `noul`), `score` and `box`. All four questions go
+into one request per listing; a full run of all listings costs about 11 cents and takes 1–2 minutes.
+
+The `jev_config` cell holds everything that is sent:
+
+| question | type | meaning |
+|----------|------|---------|
+| `thema` | choice | what the set shows: auto, flugzeug, boot, eisenbahn, raumfahrt, gebäude, tiere, blumen, gaming, musik, alltagsgegenstände, deko, zubehör, andere |
+| `militaer` | yes/no | real-world war machinery or military (tanks, fighter jets, warships, soldiers of real wars). Not fiction (Star Wars, mechs), knights, antiquity, police or fire brigade |
+| `lizenz` | yes/no | the name explicitly names a third-party brand or franchise (Porsche, Boeing, Star Wars, Minecraft) |
+| `anlass` | choice | keiner, weihnachten, ostern, halloween, valentinstag, geburtstag, anderer |
+
+`thema` has precedence rules in its instructions: music, everyday objects and wall art/mosaics win
+over the motif (a cat-shaped pencil cup is `alltagsgegenstände`, a clownfish music box `musik`), and
+`deko` is only used when nothing else fits. Occasion is a separate question because it cuts across
+themes (a gingerbread house is `gebäude` + `weihnachten`).
+
+### Design decisions
+
+- **Jev never sees manufacturer information.** `clean_name()` strips the brand prefix, the set number,
+  "Klemmbausteine", the manufacturer's own product lines (`PRODUCT_LINES`, e.g. LEGO Creator, COBI
+  Armed Forces) and Jekca's variant codes before asking, so that e.g. "LEGO" in front of a name can't
+  make Jev say "licensed". Manufacturer and product line are only used afterwards, in explicit rules.
+- **`lizenz` means "names a brand", not "is licensed".** Lookalike sets deliberately avoid brand
+  names ("250 GTO" instead of Ferrari 250 GTO, "Panamera Sportauto"), so the name is a good proxy for
+  licence costs. It misses licensed sets that don't name the licensor (LEGO Art "LOVE" after Robert
+  Indiana) and can't tell whether a manufacturer that does name a brand actually holds the licence.
+- **Military is decided by Jev plus rules** (column `militaer`), because hiding a harmless set is
+  cheaper than missing a military one. A listing is military if any of these hold:
+  - Jev's P(military) ≥ `MILITARY_THRESHOLD` (0.5), unless Jev put it into a theme in
+    `NOT_MILITARY_THEMES` (`tiere`). The questions are answered independently, so animals named like
+    military vehicles (Greyhound, Dingo, Buffalo, Rhino, Tiger) came out military even though `thema`
+    said `tiere` with near certainty.
+  - its product line is in `MILITARY_LINES` (COBI and Wange Armed Forces, Sluban Army);
+  - its cleaned name matches `MILITARY_KEYWORDS` (Panzer, Tank, Kampfjet, Bundeswehr, World War, ...),
+    except for fiction and antiquity (Star Wars, Marvel, Roman, ...).
+
+  Military listings are hidden in the deals table by default and never fetched from geizhals.
+- **Disagreements are listed, not overridden.** The `uncertain_categories` cell shows answers with
+  low confidence and a review table where the product line contradicts Jev (an ART set that isn't
+  `deko`, Botanicals that aren't `blumen`, a Seasons and Occasions set without occasion, a military
+  line or keyword that Jev rates as not military).
+
+### Cache
+
+- **`data/jev.parquet`** holds Jev's raw answers: one row per listing and question version, keyed on
+  `(name, clean_name, config)` where `config` is a hash of `QUESTIONS`. This is the only part that
+  costs money. Changing the questions, labels or `clean_name()` marks the affected listings as
+  unclassified; older answers stay in the file and apply again if a change is reverted.
+- **`data/categories.parquet`** is derived: the current answers plus `product_line`,
+  `military_line`, `military_keyword` and the final `militaer`. The notebook rewrites it only when
+  every listing has an answer for the current questions; the fetch scripts read it.
+- Thresholds, keywords, product lines and theme rules only reinterpret cached answers and need no
+  new requests.
+- Classification only runs when the button is pressed, never on a cell rerun. The number next to it
+  limits a run to a random sample (fixed seed, so the same sample comes back after a question change,
+  which makes before/after comparisons easy).
 
 ## Caveats
 
 - **Brickmo lists its own offers on geizhals.** Single-offer listings whose title equals the shöpping
   name are dropped. When geizhals groups Brickmo's offer with other shops under one product, Brickmo
-  can still be the cheapest offer there; then the two prices are equal.
-- **Prices exclude shipping**, on both sides.
+  can still be the cheapest offer there; then the two prices are equal. `sql/shipping.sql` ignores
+  Brickmo's own offers, so a set only Brickmo sells has no shipping-inclusive geizhals price.
+- **Shipping.** geizhals search pages only ever show prices without shipping (also with `t=v` or
+  `v=e`); shipping-inclusive prices exist only on catalogue pages opened with `?t=v`. Matches that are
+  single marketplace offers (`geizhals.at/<id>` instead of a catalogue page) have no offer page, so no
+  shipping price. Brickmo's own price is compared without its shipping costs, which haven't been
+  checked yet.
 - **`hloc=at`** is set on every geizhals search. It most likely limits results to shops based in
   Austria (not verified), so German shops shipping to Austria may be missing.
 - Only the first page of each geizhals search is read; searches by brand and set number rarely return
   more than a few results.
+- **Jev's answers are not ground truth.** Probabilities show how concentrated an answer is, not how
+  often it is right, and short or ambiguous cleaned names (an animal named like a tank) can mislead
+  it. Check the low-confidence and review tables before relying on a filter.
+
+### Based on incomplete data (re-examine once more is fetched)
+
+- *As of 2026-12-13:* geizhals coverage differs a lot by theme. Of the non-military listings searched
+  so far, a matching geizhals listing was found for 96 % in `gaming`, 77 % `blumen`, 73 % `deko`,
+  56 % `alltagsgegenstände`, 52 % `musik`, but only 13 % in `tiere` (Jekca animals are rarely listed),
+  so fetching more `tiere` barely pays off. At that point `auto` (24 %), `gebäude` (15 %) and most
+  other themes were largely unsearched, and their few searches mostly predate the per-set shipping
+  fetch, so their shipping coverage is near zero.
+- *As of 2026-12-13:* in the full classification run, Jev's military scores overlapped between about
+  0.5 and 0.8: that range held harmless sets (animals, seaplanes, a Dodge Challenger) as well as real
+  military ones (a J-20 stealth fighter at 0.73, a minesweeper at 0.75). Some real tanks scored as low
+  as 0.14 and are only caught by the keyword and product-line rules. The threshold of 0.5 and the
+  rules above were chosen from that run; re-check the 0.2–0.9 range after the questions,
+  `clean_name()` or the catalogue change.
+- *As of 2026-12-13:* while all listings were still compared without shipping, Brickmo was never
+  cheaper than the cheapest geizhals match. With shipping on the geizhals side, it was cheaper for 39
+  of the `blumen`/`gaming` sets with a shipping price at the time.
+
+## Open issues
+
+- The notebook doesn't load `sql/shipping.sql` yet, so the deals table still compares prices without
+  shipping.
+- `scripts/fetch_geizhals_shipping.py` fails when `data/categories.parquet` doesn't exist, even without
+  `--category`. Run a full classification first.
+- `main.py` is an unused stub from the project template.
