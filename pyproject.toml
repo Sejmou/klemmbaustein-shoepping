@@ -1,0 +1,10 @@
+[project]
+name = "klemmbaustein-research"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "marimo[recommended]>=0.26.1",
+    "zendriver>=0.20.1",
+]
