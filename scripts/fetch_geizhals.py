@@ -105,6 +105,9 @@ async def main(limit: int | None, categories: list[str] | None):
     # categories in the order given, cheapest Brickmo product first within each
     entries.sort(key=lambda e: (categories.index(category_of[e["name"]]) if categories else 0, e["price"]["value"]))
     queries = list(dict.fromkeys(query_for(e) for e in entries))  # dedupe, keep order
+    label = {}  # category shown in the progress lines
+    for e in entries:
+        label.setdefault(query_for(e), category_of[e["name"]] if categories else "")
 
     con = duckdb.connect()
     con.execute(f"SET file_search_path = '{DATA.parent}'")
@@ -125,18 +128,19 @@ async def main(limit: int | None, categories: list[str] | None):
     try:
         tab = browser.main_tab
         for i, q in enumerate(todo, 1):
-            if not cache_path(q).exists():
+            searched = not cache_path(q).exists()
+            if searched:
                 await tab.get("https://geizhals.at/?" + urllib.parse.urlencode({"fs": q, "hloc": "at"}))
                 await asyncio.sleep(DELAY)
                 await wait_for_results(tab, q)
                 results = json.loads(await tab.evaluate(EXTRACT_JS))
                 cache_path(q).write_text(json.dumps({"query": q, "results": results}, ensure_ascii=False, indent=1))
                 offer_urls[q] = {u for (u,) in con.execute(f"SELECT url FROM ({matched_sql}) WHERE query = ?", [q]).fetchall()}
-            for url in sorted(offer_urls.get(q, ())):
-                if not offers_path(url).exists():
-                    await fetch_offers(tab, url)
-            if i % 25 == 0:
-                print(f"{i}/{len(todo)}", flush=True)
+            missing = [u for u in sorted(offer_urls.get(q, ())) if not offers_path(u).exists()]
+            for url in missing:
+                await fetch_offers(tab, url)
+            done = (["search"] if searched else []) + ([f"{len(missing)} offer page(s)"] if missing else [])
+            print(f"{i}/{len(todo)} {label[q]} {q} ({' + '.join(done) or 'nothing new'})", flush=True)
     finally:
         await browser.stop()
 
