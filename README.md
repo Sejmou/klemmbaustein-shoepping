@@ -79,12 +79,15 @@ that doesn't have exactly one row per product.
 
 **`sql/shipping.sql`** (load after `deals.sql`) adds `geizhals_shipping`, the cheapest offer including
 shipping per catalogue page, ignoring Brickmo's and shöpping's own offers, and `deals_shipping`, which
-is `deals` plus `geizhals_price_incl_shipping`, `geizhals_merchant` and `saving_incl_shipping_eur`.
+is `deals` plus `geizhals_price_incl_shipping`, `geizhals_merchant`, `saving_incl_shipping_eur` and
+`saving_incl_shipping_pct`.
 
-**`deals.py`** is a marimo notebook that loads `sql/deals.sql`, classifies the listings (next
-section) and shows a summary, results per brand, a deals table with thumbnails and filters (saving,
-brand, category, military, licence, occasion, matched only), a price scatter plot and the products
-geizhals doesn't list. It reads whatever is in `data/` at load time, so it also works while a fetch
+**`deals.py`** is a marimo notebook that loads `sql/deals.sql` and `sql/shipping.sql`, classifies the
+listings (next section) and shows a `listings` table of every shöpping listing with thumbnail, price and
+Jev's answers (no geizhals data needed; military listings hidden by default). For the comparison it shows
+a summary, results per brand, a deals table with thumbnails and filters (geizhals price with or without
+shipping, saving, brand, category, military, licence, occasion, matched only), a price scatter plot and
+the products geizhals doesn't list. It reads whatever is in `data/` at load time, so it also works while a fetch
 is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
@@ -193,5 +196,5 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
 
 ## Open issues
 
-- The notebook doesn't load `sql/shipping.sql` yet, so the deals table still compares prices without
-  shipping.
+- The notebook's cells are not in reading order (the deals cells come before the classification they
+  use), and `jev_config` mixes questions, name cleaning, military rules and tests in one cell.

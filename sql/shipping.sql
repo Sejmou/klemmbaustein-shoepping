@@ -14,7 +14,8 @@ GROUP BY url;
 CREATE OR REPLACE VIEW deals_shipping AS
 SELECT d.*, s.price_incl_shipping AS geizhals_price_incl_shipping, s.merchant AS geizhals_merchant,
        s.url AS geizhals_shipping_url,
-       round(s.price_incl_shipping - d.brickmo_price, 2) AS saving_incl_shipping_eur
+       round(s.price_incl_shipping - d.brickmo_price, 2) AS saving_incl_shipping_eur,
+       round((s.price_incl_shipping - d.brickmo_price) / s.price_incl_shipping * 100, 1) AS saving_incl_shipping_pct
 FROM deals d
 LEFT JOIN (SELECT m.code, s.* FROM matches m JOIN geizhals_shipping s USING (url)
            QUALIFY row_number() OVER (PARTITION BY m.code ORDER BY s.price_incl_shipping, s.url) = 1) s USING (code);

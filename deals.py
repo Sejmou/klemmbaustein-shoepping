@@ -19,16 +19,11 @@ def _(mo):
     mo.md("""
     # Brickmo on shöpping.at vs. geizhals.at
 
-    Refresh the raw data with:
+    See the README for fetching data. Sections: **listings** (every shöpping listing with Jev's
+    classification, no geizhals needed), classification review, then **deals** (comparison with geizhals).
 
-    ```
-    uv run python scripts/fetch_shoepping.py   # Brickmo catalogue + prices
-    uv run python scripts/fetch_geizhals.py    # geizhals search per set (cached, resumable)
-    ```
-
-    The views `brickmo`, `geizhals`, `matches` and `deals` are defined in `sql/deals.sql`.
-    `saving_eur` / `saving_pct` > 0 means Brickmo is cheaper than the cheapest matching geizhals listing
-    (excluding Brickmo's own single-offer listings; prices without shipping).
+    `saving` > 0 means Brickmo is cheaper than the cheapest other seller on geizhals. *inkl. Versand* compares
+    with geizhals prices including shipping (`sql/shipping.sql`); Brickmo's own shipping isn't counted.
     """)
 
 
@@ -38,11 +33,12 @@ def _(Path, duckdb):
     con = duckdb.connect()
     con.execute(f"SET file_search_path = '{root}'")
     con.execute((root / "sql" / "deals.sql").read_text())
+    con.execute((root / "sql" / "shipping.sql").read_text())  # adds deals_shipping
     return con, root
 
 
 @app.cell
-def _(con, deals, mo):
+def _(con, deals_shipping, mo):
     summary = mo.sql(
         f"""
         SELECT count(*) AS products,
@@ -50,8 +46,10 @@ def _(con, deals, mo):
                count(geizhals_price) AS matched,
                count(*) FILTER (saving_eur > 0) AS brickmo_cheaper,
                count(*) FILTER (saving_eur = 0) AS equal,
-               count(*) FILTER (saving_eur < 0) AS brickmo_pricier
-        FROM deals
+               count(*) FILTER (saving_eur < 0) AS brickmo_pricier,
+               count(geizhals_price_incl_shipping) AS with_shipping_price,
+               count(*) FILTER (saving_incl_shipping_eur > 0) AS brickmo_cheaper_incl_shipping
+        FROM deals_shipping
         """,
         engine=con,
     )
@@ -77,6 +75,7 @@ def _(con, deals, mo):
 
 @app.cell
 def _(CATEGORIES, QUESTIONS, by_brand, mo):
+    compare = mo.ui.dropdown(["inkl. Versand", "ohne Versand"], value="inkl. Versand", label="geizhals price")
     min_pct = mo.ui.slider(-50, 50, value=-50, label="min. saving %")
     brand = mo.ui.dropdown(["(all)", *sorted(by_brand["brand"])], value="(all)", label="brand")
     category = mo.ui.dropdown(["(all)", *CATEGORIES], value="(all)", label="category")
@@ -84,8 +83,17 @@ def _(CATEGORIES, QUESTIONS, by_brand, mo):
     lizenz = mo.ui.dropdown(["(all)", "ja", "nein"], value="(all)", label="lizenz")
     anlass = mo.ui.dropdown(["(all)", *QUESTIONS["anlass"]["criteria"]], value="(all)", label="anlass")
     matched_only = mo.ui.checkbox(value=True, label="matched only")
-    mo.hstack([min_pct, brand, category, militaer, lizenz, anlass, matched_only], justify="start", wrap=True)
-    return anlass, brand, category, lizenz, matched_only, militaer, min_pct
+    mo.hstack([compare, min_pct, brand, category, militaer, lizenz, anlass, matched_only], justify="start", wrap=True)
+    return (
+        anlass,
+        brand,
+        category,
+        compare,
+        lizenz,
+        matched_only,
+        militaer,
+        min_pct,
+    )
 
 
 @app.cell
@@ -94,26 +102,31 @@ def _(
     brand,
     categories,
     category,
+    compare,
     con,
-    deals,
+    deals_shipping,
     lizenz,
     matched_only,
     militaer,
     min_pct,
     mo,
 ):
+    # price and saving columns of the chosen comparison: with shipping (sql/shipping.sql) or without
+    _p, _s, _pct = (("geizhals_price_incl_shipping", "saving_incl_shipping_eur", "saving_incl_shipping_pct")
+                    if compare.value == "inkl. Versand" else ("geizhals_price", "saving_eur", "saving_pct"))
     good = mo.sql(
         f"""
-        SELECT image, brand, product_line, category, anlass, militaer, p_militaer, p_lizenz, name, clean_name, brickmo_price, geizhals_price, saving_eur, saving_pct,
-               geizhals_offers, geizhals_title, shoepping_url, geizhals_url
-        FROM deals LEFT JOIN categories USING (name)
-        WHERE (saving_pct >= {min_pct.value} OR (NOT {matched_only.value} AND geizhals_price IS NULL))
+        SELECT image, brand, product_line, category, anlass, militaer, p_militaer, p_lizenz, name, clean_name, brickmo_price,
+               {_p} AS geizhals, {_s} AS saving, {_pct} AS saving_pct, geizhals_merchant, geizhals_price, geizhals_offers,
+               geizhals_title, shoepping_url, geizhals_url
+        FROM deals_shipping LEFT JOIN categories USING (name)
+        WHERE ({_pct} >= {min_pct.value} OR (NOT {matched_only.value} AND {_p} IS NULL))
           AND ('{brand.value}' = '(all)' OR brand = '{brand.value}')
           AND ('{category.value}' = '(all)' OR category = '{category.value}')
           AND ('{militaer.value}' = '(all)' OR militaer = ('{militaer.value}' = 'ja'))
           AND ('{anlass.value}' = '(all)' OR anlass = '{anlass.value}')
           AND ('{lizenz.value}' = '(all)' OR (p_lizenz >= 0.5) = ('{lizenz.value}' = 'ja'))
-        ORDER BY saving_eur DESC
+        ORDER BY saving DESC NULLS LAST
         """,
         engine=con,
         output=False,
@@ -122,18 +135,19 @@ def _(
 
 
 @app.cell
-def _(alt, con, mo):
-    matched = con.sql("SELECT * FROM deals WHERE geizhals_price IS NOT NULL").pl()
+def _(alt, compare, con, mo):
+    _p = "geizhals_price_incl_shipping" if compare.value == "inkl. Versand" else "geizhals_price"
+    matched = con.sql(f"SELECT * FROM deals_shipping WHERE {_p} IS NOT NULL").pl()
     mo.ui.altair_chart(
         alt.Chart(matched)
         .mark_circle(opacity=0.6)
         .encode(
-            x=alt.X("geizhals_price:Q", scale=alt.Scale(type="log"), title="geizhals best (€)"),
+            x=alt.X(f"{_p}:Q", scale=alt.Scale(type="log"), title=f"geizhals best, {compare.value} (€)"),
             y=alt.Y("brickmo_price:Q", scale=alt.Scale(type="log"), title="Brickmo (€)"),
             color="brand:N",
-            tooltip=["name", "brickmo_price", "geizhals_price", "saving_pct"],
+            tooltip=["name", "brickmo_price", _p, "geizhals_merchant"],
         )
-        + alt.Chart(matched).mark_line(color="gray").encode(x="geizhals_price:Q", y="geizhals_price:Q")
+        + alt.Chart(matched).mark_line(color="gray").encode(x=f"{_p}:Q", y=f"{_p}:Q")
     )
 
 
@@ -379,6 +393,31 @@ def jev_categories(
 
 
 @app.cell(hide_code=True)
+def listings_filter(mo):
+    hide_military = mo.ui.checkbox(value=True, label="hide military (and unclassified)")
+    hide_military
+    return (hide_military,)
+
+
+@app.cell(hide_code=True)
+def listings(brickmo, categories, con, hide_military, mo):
+    listings = mo.sql(
+        f"""
+        -- every shöpping listing with Jev's answers and the product-line rules (see jev_config)
+        SELECT b.image, b.brand, c.product_line, c.clean_name, c.category AS thema, c.anlass, c.militaer,
+               c.p_lizenz >= 0.5 AS lizenz, b.brickmo_price, b.brickmo_strike_price, b.name, b.shoepping_url
+        FROM brickmo b LEFT JOIN categories c USING (name)
+        WHERE NOT {hide_military.value} OR c.militaer IS FALSE
+        ORDER BY thema, brand, b.brickmo_price
+        """,
+        engine=con,
+        output=False,
+    )
+    mo.ui.table(listings, selection=None, page_size=25,
+                format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
+
+
+@app.cell(hide_code=True)
 def uncertain_categories(MILITARY_THRESHOLD, categories, mo, pl):
     uncertain = categories.filter(pl.col("confidence") < 0.7).sort("confidence")
 
@@ -391,8 +430,10 @@ def uncertain_categories(MILITARY_THRESHOLD, categories, mo, pl):
         "military keyword, but Jev says not military": pl.col("military_keyword") & (pl.col("p_militaer") < MILITARY_THRESHOLD),
     }
     line_review = pl.concat([categories.filter(_e).with_columns(check=pl.lit(_k)) for _k, _e in _checks.items()])
-    mo.vstack([mo.md("**Low-confidence categories**"), uncertain,
-               mo.md("**Product line contradicts Jev**"), line_review.select("check", "name", "category", "anlass", "p_militaer")])
+    mo.accordion({
+        f"Low-confidence categories ({len(uncertain)})": uncertain,
+        f"Product line contradicts Jev ({len(line_review)})": line_review.select("check", "name", "category", "anlass", "p_militaer"),
+    })
 
 
 if __name__ == "__main__":
