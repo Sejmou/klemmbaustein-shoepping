@@ -66,11 +66,13 @@ root):
 |------|----------|
 | `brickmo` | one row per shöpping product |
 | `geizhals` | one row per geizhals search result, with the price parsed to a number |
-| `matches` | geizhals results that belong to a Brickmo product |
+| `match_candidates` | geizhals results that pass the brand and set number rules, with `is_part` |
+| `matches` | the candidates that aren't parts or add-ons: geizhals results that belong to a Brickmo product |
 | `deals` | every Brickmo product with its cheapest match, `saving_eur` and `saving_pct` |
 
 A geizhals result matches when the brand appears in its title and its MPN equals the set number (or,
-when geizhals shows no MPN, the set number is a whole word of the title). `saving_eur` > 0 means
+when geizhals shows no MPN, the set number is a whole word of the title), and its title doesn't mark it
+as a part or add-on (see Caveats). `saving_eur` > 0 means
 Brickmo is cheaper than the cheapest matching geizhals listing.
 
 The file ends with sanity checks using DuckDB's `error()`: loading fails on duplicate product codes,
@@ -88,7 +90,8 @@ Jev's answers (no geizhals data needed; military and unclassified listings hidde
 comparison it shows a summary, results per brand, a deals table with thumbnails and filters (geizhals
 price with or without shipping, saving, brand, category, military, licence, occasion; only sets with a
 price for the chosen comparison; rows can be selected and are listed below it with their total saving),
-a price scatter plot and the products geizhals doesn't list. Its sections, in order: classification,
+a price scatter plot, the products geizhals doesn't list and, collapsed, the matches dropped as parts or
+add-ons and the kept matches below 50 % of Brickmo's price. Its sections, in order: classification,
 listings, classification review (collapsed), deals. It reads whatever is in `data/` at load time, so it
 also works while a fetch is still running.
 
@@ -172,10 +175,15 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
   single marketplace offers (`geizhals.at/<id>` instead of a catalogue page) have no offer page, so no
   shipping price. Brickmo's own price is compared without its shipping costs, which haven't been
   checked yet.
-- **Part listings can match a set.** When geizhals shows no MPN, a result matches if the set number is a
-  word of its title, so single minifigures and sticker sheets whose title names the set (e.g. "Minifigur
-  ... aus 10306", "(21358)") count as the set. Their price is a fraction of the set's, so the cheapest
-  geizhals price is far too low for these sets (savings down to −4,500 %).
+- **Parts and add-ons.** geizhals also lists single minifigures, sticker sheets, display cases, lighting
+  kits and wall mounts whose title names the set (e.g. "Minifigur ... aus 10306", "Acryl Vitrine für
+  Lego 10281"). `part()` in `sql/deals.sql` drops matches with such words (listed in the notebook)
+  unless the Brickmo product has one in its own name. *As of 2026-12-13* this removed 129 of 923
+  matches. Known misses: minifigures whose title has no such word ("LEGO Ideas - Rob Vangansewinkel -
+  21358"), the single-figure catalogue entry "LEGO Minifigures - Serie 28" with the same MPN as
+  Brickmo's box of 36, and the COBI "D-Day 6. Juni 1944" set whose set number was parsed as 1944.
+  Bundles of several sets still match too, but they are more expensive than the set, so they rarely
+  become the cheapest match.
 - **`hloc=at`** is set on every geizhals search. It most likely limits results to shops based in
   Austria (not verified), so German shops shipping to Austria may be missing.
 - Only the first page of each geizhals search is read; searches by brand and set number rarely return
@@ -201,8 +209,3 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
 - *As of 2026-12-13:* compared without shipping, Brickmo was never cheaper than the cheapest geizhals
   match. With shipping on the geizhals side, it was cheaper for 81 of the 259 sets with a shipping
   price (39 of the `blumen`/`gaming` sets in an earlier, smaller fetch).
-
-## Open issues
-
-- Part listings (minifigures, sticker sheets) can be matched as the set, see Caveats. Fix in the
-  matching rules of `sql/deals.sql`, with a fixture in `sql/test_deals.py`.

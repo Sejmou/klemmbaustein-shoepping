@@ -417,5 +417,23 @@ def _(con, deals, mo):
     )
 
 
+@app.cell(hide_code=True)
+def match_review(con, mo):
+    # check the matching rules: what part() dropped, and kept matches that are suspiciously cheap
+    dropped_parts = con.sql("""
+        SELECT b.name, b.brickmo_price, c.title AS geizhals_title, c.price AS geizhals_price, c.mpn, c.url
+        FROM match_candidates c JOIN brickmo b USING (code)
+        WHERE c.is_part ORDER BY b.name, c.price""").pl()
+    cheap_matches = con.sql("""
+        SELECT round(m.price / b.brickmo_price * 100) AS pct_of_brickmo, b.name, b.brickmo_price,
+               m.title AS geizhals_title, m.price AS geizhals_price, m.mpn, m.url
+        FROM matches m JOIN brickmo b USING (code)
+        WHERE m.price < 0.5 * b.brickmo_price ORDER BY pct_of_brickmo""").pl()
+    mo.accordion({
+        f"Matches dropped as part or add-on ({len(dropped_parts)})": dropped_parts,
+        f"Kept matches below 50 % of Brickmo's price ({len(cheap_matches)})": cheap_matches,
+    })
+
+
 if __name__ == "__main__":
     app.run()

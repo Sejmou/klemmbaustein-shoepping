@@ -28,6 +28,7 @@ PRODUCTS = [
     product("coupe", COUPE, "BlueBrixx", "109181", 70.55),
     product("nomatch", "CaDA Auto C1 Klemmbausteine", "CaDA", "C1", 10.0),
     product("unsearched", "Cobi Panzer 2580 Klemmbausteine", "Cobi", "2580", 20.0),
+    product("led", "MouldKing Karussell mit Led-Lichtern 11011 Klemmbausteine", "MouldKing", "11011", 50.0),
 ]
 SEARCHES = {
     "LEGO 60535": [
@@ -35,6 +36,9 @@ SEARCHES = {
         hit("LEGO City - Polizeistation XL", "https://geizhals.at/y-a2.html", "€ 1.234,56", "60535"),
         hit("LEGO City - Feuerwehr", "https://geizhals.at/z-a3.html", "€ 9,99", "60536"),  # other set
         hit("Cobi Stuka", "https://geizhals.at/c-a4.html", "€ 5,00", "60535"),  # other brand
+        hit("LEGO - Minifigs - City - cty001 - Polizist (60535)", "https://geizhals.at/5", "€ 3,99"),  # part
+        hit("LEGO City Minifigur Polizist aus Set 60535", "https://geizhals.at/6", "€ 2,99", "60535"),  # part, with MPN
+        hit("idisplayit Acryl Vitrine für Lego 60535", "https://geizhals.at/7", "€ 39,99"),  # add-on
     ],
     "BlueBrixx 109181": [
         hit("BlueBrixx Upgrade Kit für 107706/109181 109503", "https://geizhals.at/1", "€ 1,00"),  # only mentions it
@@ -42,6 +46,9 @@ SEARCHES = {
         hit("BlueBrixx Zeitloses Edelstahl Coupé 109181", "https://geizhals.at/3", "€ 59,95"),
     ],
     "CaDA C1": [],
+    "MouldKing 11011": [  # Brickmo's product has a part word itself, so the rule doesn't apply
+        hit("Mould King 11011 Karussell mit LED Lichtern", "https://geizhals.at/8", "€ 45,00"),
+    ],
 }
 
 
@@ -65,6 +72,7 @@ def main():
     assert rows["coupe"] == (True, 59.95, "https://geizhals.at/3", -10.6), rows["coupe"]
     assert rows["nomatch"] == (True, None, None, None), rows["nomatch"]
     assert rows["unsearched"] == (False, None, None, None), rows["unsearched"]
+    assert rows["led"] == (True, 45.0, "https://geizhals.at/8", -5.0), rows["led"]
     assert con.execute("SELECT eur('€ 1.234,56')").fetchone()[0] == 1234.56
 
     for products, searches, msg in [
