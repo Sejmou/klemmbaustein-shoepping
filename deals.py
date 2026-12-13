@@ -46,7 +46,7 @@ def _(Path, duckdb):
     con = duckdb.connect()
     con.execute(f"SET file_search_path = '{root}'")
     con.execute((root / "sql" / "deals.sql").read_text())
-    con.execute((root / "sql" / "shipping.sql").read_text())  # adds deals_shipping
+    _ = con.execute((root / "sql" / "shipping.sql").read_text())  # adds deals_shipping
     return con, root
 
 
