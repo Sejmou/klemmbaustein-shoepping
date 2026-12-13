@@ -1,9 +1,21 @@
-# klemmbaustein-research
+# klemmbaustein-shoepping
 
-Looks for good deals among the ~2,860 Klemmbaustein (brick toy) sets that the Brickmo store sells on
-[shöpping.at](https://www.shoepping.at/haendler/Brickmo), by comparing its prices with the cheapest
-offer on [geizhals.at](https://geizhals.at). Every listing is also classified by theme, military,
-licence and occasion with an AI decision model, so the comparison can be narrowed to sets worth buying.
+A vibe-coded toolkit for finding great deals for "Klemmbausteine" ([building blocks](https://en.wikipedia.org/wiki/Building_blocks_(toy)) by LEGO and other, usually significantly cheaper, manufacturers) on the [store page of a seller at shöpping.at](https://www.shoepping.at/haendler/Brickmo) by comparing prices against [geizhals.at](https://geizhals.at/?o=119).
+
+> NOTE: Confusingly, there is also a website called [BRICKMO](https://www.brickmo.com/). I'm not 100% sure whether it's the same company as the product listings there don't exactly match up (the prices are sometimes different, too); comparing them systematically was out-of-scope; geizhals.at usually should have the listings from that website anyway.
+
+You can:
+1. fetch raw product listings as JSON
+2. find price comparisons for each listing
+3. combine and explore the data locally in an interactive [marimo](https://marimo.io/) notebook and, finally
+4. compile your actual shopping list there too (incl. estimates for your savings!)
+
+## Tipp (deutsch)
+
+Aktuell (13.12.2026) gibt es bei der Bestellung im [shöpping-Store von Brickmo](https://www.shoepping.at/haendler/Brickmo) folgende zusätzliche Vergünstigungen:
+
+1. Versand innerhalb Österreichs ist ab einer Bestellung von € 49,- gratis (Deutschland: € 69,-; in andere Länder wird NICHT geliefert)
+2. mit dem Gutscheincode `TANNE` gibt's ab € 149,- Bestellwert sogar € 20,- Rabatt obendrauf!
 
 ## Usage
 
