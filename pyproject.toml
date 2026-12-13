@@ -1,7 +1,7 @@
 [project]
 name = "klemmbaustein-research"
 version = "0.1.0"
-description = "Add your description here"
+description = "Compare Brickmo prices on shoepping.at with geizhals.at"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
