@@ -17,3 +17,6 @@ data/
 
 ## secretes
 .env
+
+## shared data packages
+klemmbaustein-data.zip

@@ -17,6 +17,61 @@ Aktuell (13.12.2026) gibt es bei der Bestellung im [shöpping-Store von Brickmo]
 1. Versand innerhalb Österreichs ist ab einer Bestellung von € 49,- gratis (Deutschland: € 69,-; in andere Länder wird NICHT geliefert)
 2. mit dem Gutscheincode `TANNE` gibt's ab € 149,- Bestellwert sogar € 20,- Rabatt obendrauf!
 
+## Installation
+
+Needs [uv](https://docs.astral.sh/uv/) (it also installs the Python version from `.python-version`).
+Steps 1–3 and 6 are always needed; steps 4 and 5 only if you fetch or classify data yourself.
+
+1. Install uv (skip if `uv --version` works):
+   ```
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+2. Clone the repo and enter it:
+   ```
+   git clone <repo-url> klemmbaustein-research
+   cd klemmbaustein-research
+   ```
+3. Create `.venv` with Python 3.12 and all dependencies from `uv.lock`:
+   ```
+   uv sync
+   ```
+4. Optional, only for fetching from geizhals yourself (not needed with a [data zip](#sharing-data-without-re-scraping)):
+   install a headless Chromium for `scripts/fetch_geizhals.py` (skip if Chrome, Chromium or Brave is
+   already installed; zendriver finds it, preferring Chrome and Chromium over Brave):
+   ```
+   uvx playwright install chromium
+   ```
+5. Optional, only for classifying listings with Jev yourself (not needed with a data zip): put your
+   OpenRouter API key into `.env`:
+   ```
+   echo 'OPENROUTER_API_KEY=sk-or-...' > .env
+   ```
+6. Check the setup:
+   ```
+   uv run python sql/test_deals.py
+   ```
+
+## Sharing data without re-scraping
+
+`data/` is not committed, but everything in it except your shopping list can be passed on as one zip.
+The recipient then needs no OpenRouter key (Jev's answers are cached in `data/jev.parquet`) and no
+browser (geizhals results are cached too). Both sides use Python's built-in `zipfile` module, so this
+works the same on Linux, macOS and Windows. Run the commands from the repo root.
+
+**Packaging your results** (leaves out `data/shopping_list.json` and its `.bak`):
+```
+uv run python -m zipfile -c klemmbaustein-data.zip data/shoepping_brickmo.json data/jev.parquet data/categories.parquet data/geizhals data/geizhals_shipping
+```
+
+**Setting up from a zip you received** (after steps 1–3 of the installation; steps 4 and 5 are only
+needed to fetch or classify more yourself):
+```
+uv run python -m zipfile -e klemmbaustein-data.zip data/
+uv run marimo edit deals.py
+```
+Extracting overwrites files of the same name in `data/`; your own shopping list is never in the zip.
+The data is as old as the zip: run the fetch scripts (see Usage) to add or refresh listings.
+
 ## Usage
 
 ```
