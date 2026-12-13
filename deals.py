@@ -29,11 +29,14 @@ def _(mo):
     mo.md("""
     # Brickmo on shöpping.at vs. geizhals.at
 
-    See the README for fetching data. Sections: **listings** (every shöpping listing with Jev's
-    classification, no geizhals needed), classification review, then **deals** (comparison with geizhals).
+    Looks for good deals among the Klemmbaustein sets that Brickmo sells on shöpping.at. The notebook reads
+    whatever the fetch scripts have cached in `data/` (see the README for how to fetch), so it also works
+    while a fetch is still running. Rerun the setup cell below (it loads `sql/deals.sql`) to pick up new data.
 
-    `saving` > 0 means Brickmo is cheaper than the cheapest other seller on geizhals. *inkl. Versand* compares
-    with geizhals prices including shipping (`sql/shipping.sql`); Brickmo's own shipping isn't counted.
+    1. **Classification with Jev**: theme, occasion, military and licence for every listing.
+    2. **Listings**: browse all shöpping listings with that classification. Needs no geizhals data.
+    3. **Classification review**: answers worth checking by hand.
+    4. **Deals**: Brickmo's price compared with the cheapest other seller on geizhals.
     """)
 
 
@@ -51,6 +54,16 @@ def _(Path, duckdb):
 def _(mo):
     mo.md("""
     ## Classification with Jev
+
+    Jev (TypeSafe's decision model, via OpenRouter) answers four typed questions per listing: theme
+    (`thema`), real-world military (`militaer`), whether the name names a third-party brand (`lizenz`) and
+    occasion (`anlass`). It only sees the cleaned name: brand, set number and the manufacturer's product
+    line are removed first (`clean_name()` in `jev_rules.py`), so they can't sway the answers.
+
+    Answers are cached in `data/jev.parquet`, so classification costs money only once. Requests are sent
+    only when you press the button; changing the questions below marks the affected listings as
+    unclassified again. A listing counts as military if Jev says so (unless it's an animal), or if its
+    product line or name says so (`MILITARY_LINES`, `MILITARY_KEYWORDS`).
     """)
 
 
@@ -215,6 +228,10 @@ def jev_categories(
 def _(mo):
     mo.md("""
     ## Listings
+
+    Every shöpping listing with its classification. Filter and sort with the column headers of the table.
+    `clean_name` is the name Jev saw; `lizenz` means the name names a brand or franchise (Porsche, Star
+    Wars), not that the set is officially licensed.
     """)
 
 
@@ -250,6 +267,10 @@ def listings(brickmo, categories, con, hide_military, hide_unclassified, mo):
 def _(mo):
     mo.md("""
     ## Classification review
+
+    Jev's answers aren't ground truth. The first table lists themes Jev was unsure about; the second lists
+    listings where the manufacturer's product line, which Jev never sees, contradicts its answer (e.g. a
+    LEGO Botanicals set that isn't `blumen`). Fix systematic errors in the questions or in `jev_rules.py`.
     """)
 
 
@@ -276,6 +297,14 @@ def uncertain_categories(MILITARY_THRESHOLD, categories, mo, pl):
 def _(mo):
     mo.md("""
     ## Deals: Brickmo vs. geizhals
+
+    `saving` is the cheapest matching geizhals price minus Brickmo's price: **positive means Brickmo is
+    cheaper**. *inkl. Versand* compares with the cheapest other seller including shipping (only available
+    for catalogue pages fetched with shipping); *ohne Versand* uses the search result price. Brickmo's own
+    shipping costs are never included. With shipping, Brickmo's own geizhals offers are left out; without,
+    a catalogue page can still show Brickmo's offer as the cheapest, and then the saving is 0.
+
+    Select rows in the deals table to add up their savings below it.
     """)
 
 
@@ -386,6 +415,16 @@ def selected_deals(compare, deals_table, mo):
     ]) if len(_sel) else mo.md("*Select deals in the table above to compare them here.*")
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ### Prices compared
+
+    One dot per set with a geizhals price for the chosen comparison. Dots below the grey line are sets
+    where Brickmo is cheaper.
+    """)
+
+
 @app.cell
 def _(alt, compare, con, mo):
     _p = "geizhals_price_incl_shipping" if compare.value == "inkl. Versand" else "geizhals_price"
@@ -403,6 +442,15 @@ def _(alt, compare, con, mo):
     )
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ### Searched, but not on geizhals
+
+    No matching geizhals listing was found, so Brickmo may be the only seller.
+    """)
+
+
 @app.cell
 def _(con, deals, mo):
     not_on_geizhals = mo.sql(
@@ -415,6 +463,18 @@ def _(con, deals, mo):
         """,
         engine=con,
     )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ### Matching check
+
+    A geizhals result matches a set when the brand is in its title and its MPN (or, without MPN, a word of
+    its title) equals the set number. Results that are parts or add-ons for the set (minifigures, stickers,
+    display cases, lighting kits) are dropped by `part()` in `sql/deals.sql`. Check both lists after
+    fetching more data: the first should contain no real sets, the second no parts.
+    """)
 
 
 @app.cell(hide_code=True)
