@@ -15,7 +15,7 @@ You can:
 Aktuell (13.12.2026) gibt es bei der Bestellung im [shöpping-Store von Brickmo](https://www.shoepping.at/haendler/Brickmo) folgende zusätzliche Vergünstigungen:
 
 1. Versand innerhalb Österreichs ist ab einer Bestellung von € 49,- gratis (Deutschland: € 69,-; in andere Länder wird NICHT geliefert)
-2. mit dem Gutscheincode `TANNE` gibt's ab € 149,- Bestellwert sogar € 20,- Rabatt obendrauf!
+2. mit dem Gutscheincode `TANNE` gibt's ab € 149,- Bestellwert sogar € 20,- Rabatt obendrauf! Sollte der nicht (mehr) funktionieren, gibt's über die Landing Page alternativ auch einen € 5,- Neukunden-Gutschein bei Newsletter-Anmeldung (ab einem Bestellwert von € 49,-; Gutscheine sind nicht kombinierbar)
 
 ## Installation
 
