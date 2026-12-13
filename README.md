@@ -17,6 +17,38 @@ Aktuell (13.12.2026) gibt es bei der Bestellung im [shöpping-Store von Brickmo]
 1. Versand innerhalb Österreichs ist ab einer Bestellung von € 49,- gratis (Deutschland: € 69,-; in andere Länder wird NICHT geliefert)
 2. mit dem Gutscheincode `TANNE` gibt's ab € 149,- Bestellwert sogar € 20,- Rabatt obendrauf!
 
+## Installation
+
+Needs [uv](https://docs.astral.sh/uv/) (it also installs the Python version from `.python-version`) and,
+for the geizhals fetch, a Chromium-based browser.
+
+1. Install uv (skip if `uv --version` works):
+   ```
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+2. Clone the repo and enter it:
+   ```
+   git clone <repo-url> klemmbaustein-research
+   cd klemmbaustein-research
+   ```
+3. Create `.venv` with Python 3.12 and all dependencies from `uv.lock`:
+   ```
+   uv sync
+   ```
+4. Install a headless Chromium for `scripts/fetch_geizhals.py` (skip if Chrome, Chromium or Brave is
+   already installed; zendriver finds it, preferring Chrome and Chromium over Brave):
+   ```
+   uvx playwright install chromium
+   ```
+5. Optional, for classification with Jev: put your OpenRouter API key into `.env`:
+   ```
+   echo 'OPENROUTER_API_KEY=sk-or-...' > .env
+   ```
+6. Check the setup:
+   ```
+   uv run python sql/test_deals.py
+   ```
+
 ## Usage
 
 ```
