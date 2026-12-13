@@ -4,7 +4,8 @@ geizhals search results only show prices without shipping. A product page opened
 ("inkl. Versand") sorts its offers by price including shipping to Austria, so this opens the
 product page of every listing in the `matches` view (sql/deals.sql) and caches its offers.
 One JSON file per listing in data/geizhals_shipping/; existing files are skipped, so the script
-can be interrupted and rerun, and run again after fetch_geizhals.py has found more listings.
+can be interrupted and rerun. fetch_geizhals.py already fetches these right after each search
+(via fetch_offers), so this script only fills gaps, e.g. after the matching rules changed.
 
 Listings run cheapest Brickmo product first, so [limit] fetches the N cheapest. --category
 restricts to listings with these Jev categories (data/categories.parquet, see deals.py).
@@ -55,6 +56,19 @@ async def wait_for_product_page(tab, url: str) -> None:
     raise RuntimeError(f"no geizhals product page for {url!r}, got title {await tab.evaluate('document.title')!r}")
 
 
+async def fetch_offers(tab, url: str) -> None:
+    """Open a catalogue page with 'inkl. Versand' and cache its offers."""
+    # keep the listing's own region (some search hits are EU shops: ?hloc=eu), default AT
+    await tab.get(url + ("&t=v" if "?" in url else "?hloc=at&t=v"))
+    await asyncio.sleep(DELAY)
+    await wait_for_product_page(tab, url)
+    page = json.loads(await tab.evaluate(EXTRACT_JS))
+    if not page["shipping_filter"]:
+        raise RuntimeError(f"'inkl. Versand' filter not active on {url!r}")
+    CACHE.mkdir(parents=True, exist_ok=True)
+    cache_path(url).write_text(json.dumps({"url": url, "offers": page["offers"]}, ensure_ascii=False, indent=1))
+
+
 async def main(limit: int | None, categories: list[str] | None):
     con = duckdb.connect()
     con.execute(f"SET file_search_path = '{ROOT}'")
@@ -68,21 +82,13 @@ async def main(limit: int | None, categories: list[str] | None):
         GROUP BY m.url ORDER BY min(b.brickmo_price), m.url""", {"cats": categories or [], "skip": sorted(military())}).fetchall()]
     todo = [u for u in urls if not cache_path(u).exists()][:limit]
     print(f"{len(urls)} matched listings, {len(todo)} to fetch")
-    CACHE.mkdir(parents=True, exist_ok=True)
 
     exe = sorted(glob.glob(str(Path.home() / ".cache/ms-playwright/chromium-*/chrome-linux*/chrome")))
     browser = await zd.start(browser_executable_path=exe[-1] if exe else None, headless=True, sandbox=False)
     try:
         tab = browser.main_tab
         for i, url in enumerate(todo, 1):
-            # keep the listing's own region (some search hits are EU shops: ?hloc=eu), default AT
-            await tab.get(url + ("&t=v" if "?" in url else "?hloc=at&t=v"))
-            await asyncio.sleep(DELAY)
-            await wait_for_product_page(tab, url)
-            page = json.loads(await tab.evaluate(EXTRACT_JS))
-            if not page["shipping_filter"]:
-                raise RuntimeError(f"'inkl. Versand' filter not active on {url!r}")
-            cache_path(url).write_text(json.dumps({"url": url, "offers": page["offers"]}, ensure_ascii=False, indent=1))
+            await fetch_offers(tab, url)
             if i % 25 == 0:
                 print(f"{i}/{len(todo)}", flush=True)
     finally:
