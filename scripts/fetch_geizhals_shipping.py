@@ -24,7 +24,7 @@ from pathlib import Path
 
 import duckdb
 import zendriver as zd
-from fetch_geizhals import military
+from fetch_geizhals import categorised, military
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "geizhals_shipping"
@@ -75,11 +75,10 @@ async def main(limit: int | None, categories: list[str] | None):
     con.execute((ROOT / "sql" / "deals.sql").read_text())
     urls = [u for (u,) in con.execute("""
         SELECT m.url FROM matches m JOIN brickmo b USING (code)
-        LEFT JOIN read_parquet('data/categories.parquet') c USING (name)
         -- only catalogue pages list offers; other hits (geizhals.at/<id>) redirect to a single shop
-        WHERE m.is_catalog AND (len($cats::VARCHAR[]) = 0 OR list_contains($cats::VARCHAR[], c.category))
+        WHERE m.is_catalog AND ($names IS NULL OR list_contains($names::VARCHAR[], b.name))
           AND NOT list_contains($skip::VARCHAR[], b.name)
-        GROUP BY m.url ORDER BY min(b.brickmo_price), m.url""", {"cats": categories or [], "skip": sorted(military())}).fetchall()]
+        GROUP BY m.url ORDER BY min(b.brickmo_price), m.url""", {"names": sorted(categorised(categories)) if categories else None, "skip": sorted(military())}).fetchall()]
     todo = [u for u in urls if not cache_path(u).exists()][:limit]
     print(f"{len(urls)} matched listings, {len(todo)} to fetch")
 

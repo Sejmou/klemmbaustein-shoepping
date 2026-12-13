@@ -195,6 +195,3 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
 
 - The notebook doesn't load `sql/shipping.sql` yet, so the deals table still compares prices without
   shipping.
-- `scripts/fetch_geizhals_shipping.py` fails when `data/categories.parquet` doesn't exist, even without
-  `--category`. Run a full classification first.
-- `main.py` is an unused stub from the project template.
