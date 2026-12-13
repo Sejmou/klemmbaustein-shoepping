@@ -318,24 +318,14 @@ def _(con, deals, mo):
 @app.cell
 def _(CATEGORIES, QUESTIONS, by_brand, mo):
     compare = mo.ui.dropdown(["inkl. Versand", "ohne Versand"], value="inkl. Versand", label="geizhals price")
-    min_pct = mo.ui.slider(-50, 50, value=-50, label="min. saving %")
+    min_pct = mo.ui.slider(-50, 50, step=5, value=0, label="min. saving %", show_value=True)
     brand = mo.ui.dropdown(["(all)", *sorted(by_brand["brand"])], value="(all)", label="brand")
     category = mo.ui.dropdown(["(all)", *CATEGORIES], value="(all)", label="category")
     militaer = mo.ui.dropdown(["(all)", "ja", "nein"], value="nein", label="militär")
     lizenz = mo.ui.dropdown(["(all)", "ja", "nein"], value="(all)", label="lizenz")
     anlass = mo.ui.dropdown(["(all)", *QUESTIONS["anlass"]["criteria"]], value="(all)", label="anlass")
-    matched_only = mo.ui.checkbox(value=True, label="matched only")
-    mo.hstack([compare, min_pct, brand, category, militaer, lizenz, anlass, matched_only], justify="start", wrap=True)
-    return (
-        anlass,
-        brand,
-        category,
-        compare,
-        lizenz,
-        matched_only,
-        militaer,
-        min_pct,
-    )
+    mo.hstack([compare, min_pct, brand, category, militaer, lizenz, anlass], justify="start", wrap=True)
+    return anlass, brand, category, compare, lizenz, militaer, min_pct
 
 
 @app.cell
@@ -348,7 +338,6 @@ def _(
     con,
     deals_shipping,
     lizenz,
-    matched_only,
     militaer,
     min_pct,
     mo,
@@ -362,7 +351,7 @@ def _(
                {_p} AS geizhals, {_s} AS saving, {_pct} AS saving_pct, geizhals_merchant, geizhals_price, geizhals_offers,
                geizhals_title, shoepping_url, geizhals_url
         FROM deals_shipping LEFT JOIN categories USING (name)
-        WHERE ({_pct} >= {min_pct.value} OR (NOT {matched_only.value} AND {_p} IS NULL))
+        WHERE {_pct} >= {min_pct.value}  -- sets without a price for this comparison drop out
           AND ('{brand.value}' = '(all)' OR brand = '{brand.value}')
           AND ('{category.value}' = '(all)' OR category = '{category.value}')
           AND ('{militaer.value}' = '(all)' OR militaer = ('{militaer.value}' = 'ja'))

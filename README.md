@@ -84,12 +84,12 @@ is `deals` plus `geizhals_price_incl_shipping`, `geizhals_merchant`, `saving_inc
 
 **`deals.py`** is a marimo notebook that loads `sql/deals.sql` and `sql/shipping.sql`, classifies the
 listings (next section) and shows a `listings` table of every shöpping listing with thumbnail, price and
-Jev's answers (no geizhals data needed; military listings hidden by default). For the comparison it shows
-a summary, results per brand, a deals table with thumbnails and filters (geizhals price with or without
-shipping, saving, brand, category, military, licence, occasion, matched only), a price scatter plot and
-the products geizhals doesn't list. Its sections, in order: classification, listings, classification
-review (collapsed), deals. It reads whatever is in `data/` at load time, so it also works while a fetch
-is still running.
+Jev's answers (no geizhals data needed; military and unclassified listings hidden by default). For the
+comparison it shows a summary, results per brand, a deals table with thumbnails and filters (geizhals
+price with or without shipping, saving, brand, category, military, licence, occasion; only sets with a
+price for the chosen comparison), a price scatter plot and the products geizhals doesn't list. Its
+sections, in order: classification, listings, classification review (collapsed), deals. It reads
+whatever is in `data/` at load time, so it also works while a fetch is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
 checks the matching rules and the sanity checks.
@@ -171,6 +171,10 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
   single marketplace offers (`geizhals.at/<id>` instead of a catalogue page) have no offer page, so no
   shipping price. Brickmo's own price is compared without its shipping costs, which haven't been
   checked yet.
+- **Part listings can match a set.** When geizhals shows no MPN, a result matches if the set number is a
+  word of its title, so single minifigures and sticker sheets whose title names the set (e.g. "Minifigur
+  ... aus 10306", "(21358)") count as the set. Their price is a fraction of the set's, so the cheapest
+  geizhals price is far too low for these sets (savings down to −4,500 %).
 - **`hloc=at`** is set on every geizhals search. It most likely limits results to shops based in
   Austria (not verified), so German shops shipping to Austria may be missing.
 - Only the first page of each geizhals search is read; searches by brand and set number rarely return
@@ -193,6 +197,11 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
   as 0.14 and are only caught by the keyword and product-line rules. The threshold of 0.5 and the
   rules above were chosen from that run; re-check the 0.2–0.9 range after the questions,
   `clean_name()` or the catalogue change.
-- *As of 2026-12-13:* while all listings were still compared without shipping, Brickmo was never
-  cheaper than the cheapest geizhals match. With shipping on the geizhals side, it was cheaper for 39
-  of the `blumen`/`gaming` sets with a shipping price at the time.
+- *As of 2026-12-13:* compared without shipping, Brickmo was never cheaper than the cheapest geizhals
+  match. With shipping on the geizhals side, it was cheaper for 81 of the 259 sets with a shipping
+  price (39 of the `blumen`/`gaming` sets in an earlier, smaller fetch).
+
+## Open issues
+
+- Part listings (minifigures, sticker sheets) can be matched as the set, see Caveats. Fix in the
+  matching rules of `sql/deals.sql`, with a fixture in `sql/test_deals.py`.
