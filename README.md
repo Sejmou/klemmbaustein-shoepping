@@ -87,7 +87,8 @@ listings (next section) and shows a `listings` table of every shöpping listing 
 Jev's answers (no geizhals data needed; military listings hidden by default). For the comparison it shows
 a summary, results per brand, a deals table with thumbnails and filters (geizhals price with or without
 shipping, saving, brand, category, military, licence, occasion, matched only), a price scatter plot and
-the products geizhals doesn't list. It reads whatever is in `data/` at load time, so it also works while a fetch
+the products geizhals doesn't list. Its sections, in order: classification, listings, classification
+review (collapsed), deals. It reads whatever is in `data/` at load time, so it also works while a fetch
 is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
@@ -102,7 +103,9 @@ model `typesafe/jev-1.14`). That endpoint is not OpenAI-compatible. Question typ
 `noul` (yes/no; the answer is P(yes) in the field `noul`), `score` and `box`. All four questions go
 into one request per listing; a full run of all listings costs about 11 cents and takes 1–2 minutes.
 
-The `jev_config` cell holds everything that is sent:
+The `jev_config` cell holds everything that is sent, plus the thresholds. Name cleaning, product lines and
+the military keywords and lines are plain functions in **`jev_rules.py`**, with assert checks that run on
+import (restart the kernel or turn on marimo's module autoreload after changing it):
 
 | question | type | meaning |
 |----------|------|---------|
@@ -193,8 +196,3 @@ themes (a gingerbread house is `gebäude` + `weihnachten`).
 - *As of 2026-12-13:* while all listings were still compared without shipping, Brickmo was never
   cheaper than the cheapest geizhals match. With shipping on the geizhals side, it was cheaper for 39
   of the `blumen`/`gaming` sets with a shipping price at the time.
-
-## Open issues
-
-- The notebook's cells are not in reading order (the deals cells come before the classification they
-  use), and `jev_config` mixes questions, name cleaning, military rules and tests in one cell.
