@@ -362,7 +362,28 @@ def _(
         engine=con,
         output=False,
     )
-    mo.ui.table(good, selection=None, format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
+    deals_table = mo.ui.table(good, selection="multi", format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""})
+    deals_table
+    return (deals_table,)
+
+
+@app.cell(hide_code=True)
+def selected_deals(compare, deals_table, mo):
+    # the deals selected in the table above, with the total saving (comparison as chosen in the filters)
+    _sel = deals_table.value
+    _brickmo, _geizhals, _saving = (_sel[c].sum() for c in ("brickmo_price", "geizhals", "saving"))
+    mo.vstack([
+        mo.hstack([
+            mo.stat(len(_sel), label="selected sets"),
+            mo.stat(f"{_brickmo:.2f} €", label="Brickmo total"),
+            mo.stat(f"{_geizhals:.2f} €", label=f"geizhals total ({compare.value})"),
+            mo.stat(f"{_saving:.2f} €", label="saving",
+                    caption=f"{_saving / _geizhals * 100:.1f} % of the geizhals total" if _geizhals else None),
+        ], justify="start"),
+        mo.ui.table(_sel.select("image", "name", "brickmo_price", "geizhals", "saving", "saving_pct", "geizhals_merchant",
+                                "shoepping_url", "geizhals_url"),
+                    selection=None, format_mapping={"image": lambda url: mo.image(url, width=64) if url else ""}),
+    ]) if len(_sel) else mo.md("*Select deals in the table above to compare them here.*")
 
 
 @app.cell

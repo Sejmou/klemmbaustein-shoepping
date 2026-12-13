@@ -87,9 +87,10 @@ listings (next section) and shows a `listings` table of every shöpping listing 
 Jev's answers (no geizhals data needed; military and unclassified listings hidden by default). For the
 comparison it shows a summary, results per brand, a deals table with thumbnails and filters (geizhals
 price with or without shipping, saving, brand, category, military, licence, occasion; only sets with a
-price for the chosen comparison), a price scatter plot and the products geizhals doesn't list. Its
-sections, in order: classification, listings, classification review (collapsed), deals. It reads
-whatever is in `data/` at load time, so it also works while a fetch is still running.
+price for the chosen comparison; rows can be selected and are listed below it with their total saving),
+a price scatter plot and the products geizhals doesn't list. Its sections, in order: classification,
+listings, classification review (collapsed), deals. It reads whatever is in `data/` at load time, so it
+also works while a fetch is still running.
 
 **`sql/test_deals.py`** runs `deals.sql` on a few hand-written fake products and search results and
 checks the matching rules and the sanity checks.
